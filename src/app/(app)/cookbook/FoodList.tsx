@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { AISLES, macrosFor, type Aisle } from "@/lib/foods";
+import { macrosFor, type Aisle } from "@/lib/foods";
 import type { Per100 } from "@/lib/usda";
 import { ui } from "@/lib/forms";
 
@@ -52,8 +52,7 @@ export default function FoodList({ foods }: { foods: FoodListItem[] }) {
                   </span>
                   <span className="block text-xs text-stone-500">
                     {f.serving ? f.serving.label : "100 g"}: {m.kcal} kcal · P {m.protein} · F {m.fat} · C {m.carbs}
-                    {" · "}
-                    {f.restaurant ? "Restaurant" : AISLES[f.aisle]}
+                    {f.restaurant && " · Restaurant"}
                   </span>
                 </Link>
               </li>

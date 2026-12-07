@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { AISLES, macrosFor, type Aisle } from "@/lib/foods";
+import { macrosFor, type Aisle } from "@/lib/foods";
 import { USDA_CREDIT, per100Problems, type Per100 } from "@/lib/usda";
 import { num, str, ui } from "@/lib/forms";
-import { AisleSelect, usePackage } from "../FoodFields";
+import { usePackage } from "../FoodFields";
 
 export interface FoodRow {
   id: string;
@@ -47,7 +47,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
   // ---------- details ----------
   const [name, setName] = useState(food.name);
   const [brand, setBrand] = useState(food.brand ?? "");
-  const [aisle, setAisle] = useState<Aisle>(food.aisle);
+  const aisle: Aisle = food.aisle; // not shown; only picks "Buy as" suggestions
   const [restaurant, setRestaurant] = useState(food.groceryExclude);
   const pkg = usePackage({
     aisle,
@@ -64,7 +64,6 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
       .update({
         name: name.trim(),
         brand: brand.trim() || null,
-        aisle,
         grocery_exclude: restaurant,
         package_grams: restaurant ? null : pkg.grams,
         package_label: restaurant ? null : pkg.label,
@@ -181,7 +180,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
         <h1 className="text-2xl font-bold">{food.name}</h1>
         <p className="text-sm text-stone-500">
           {food.brand ? `${food.brand} · ` : ""}
-          {food.groceryExclude ? "Restaurant (not on grocery list)" : AISLES[food.aisle]}
+          {food.groceryExclude ? "Restaurant (not on grocery list)" : food.source === "usda" ? "USDA" : "Entered by hand"}
           {food.archived && " · Hidden"}
         </p>
         {def && (
@@ -210,12 +209,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
             <span className="block text-xs text-stone-500">Counts toward macros, never on the grocery list.</span>
           </span>
         </label>
-        {!restaurant && (
-          <>
-            <AisleSelect value={aisle} onChange={setAisle} />
-            {pkg.field}
-          </>
-        )}
+        {!restaurant && pkg.field}
         <button className={ui.button} disabled={busy !== null} onClick={saveDetails}>{busy === "details" ? "Saving…" : "Save details"}</button>
         <Msg section="details" />
       </div>

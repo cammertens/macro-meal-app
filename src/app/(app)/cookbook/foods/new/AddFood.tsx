@@ -4,10 +4,10 @@ import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { UNKNOWN_ITEM_GRAMS, UNKNOWN_ITEM_LABEL, macrosFor, servingToPer100, type Aisle } from "@/lib/foods";
-import { USDA_CREDIT, per100Problems, type ParsedUsdaFood, type UsdaSearchHit } from "@/lib/usda";
+import { USDA_CREDIT, aisleFromCategory, per100Problems, type ParsedUsdaFood, type UsdaSearchHit } from "@/lib/usda";
 import { num, ui } from "@/lib/forms";
 import { saveNewFood, type SaveResult } from "../saveFood";
-import { AisleSelect, SaveError, usePackage } from "../FoodFields";
+import { SaveError, usePackage } from "../FoodFields";
 
 export default function AddFood({ householdId }: { householdId: string }) {
   const [mode, setMode] = useState<"usda" | "manual">("usda");
@@ -134,7 +134,8 @@ function UsdaReview(props: {
   const { food } = props;
   const [name, setName] = useState(food.name);
   const [brand, setBrand] = useState(food.brand ?? "");
-  const [aisle, setAisle] = useState<Aisle>(food.aisleGuess);
+  // Aisle isn't shown; it's only used to pick the default "Buy as" size.
+  const aisle: Aisle = food.aisleGuess;
   const servingIdx = food.portions.findIndex((p) => p.isServing);
   const [defaultIdx, setDefaultIdx] = useState(servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1);
   const pkg = usePackage({ aisle, portions: food.portions });
@@ -215,10 +216,6 @@ function UsdaReview(props: {
         )}
       </div>
 
-      <AisleSelect value={aisle} onChange={setAisle} />
-      {food.category && aisle === food.aisleGuess && food.aisleGuess !== "other" && (
-        <p className="-mt-2 text-xs text-stone-500">Picked from USDA&apos;s category ({food.category}). Change it if your store differs.</p>
-      )}
       {pkg.field}
 
       <button className={ui.button} disabled={busy || blocked} onClick={save}>{busy ? "Saving…" : "Save food"}</button>
@@ -237,7 +234,6 @@ function ManualAdd({ householdId }: { householdId: string }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
-  const [aisle, setAisle] = useState<Aisle>("other");
   const [restaurant, setRestaurant] = useState(false);
   const [basis, setBasis] = useState<"serving" | "100g">("serving");
   const [servingLabel, setServingLabel] = useState("1 serving");
@@ -248,6 +244,8 @@ function ManualAdd({ householdId }: { householdId: string }) {
   const [fat, setFat] = useState("");
   const [carbs, setCarbs] = useState("");
   const [fiber, setFiber] = useState("");
+  // Aisle isn't shown; a guess from the name only picks the default "Buy as" size.
+  const aisle: Aisle = aisleFromCategory(name);
   const sg = num(servingGrams);
   const pkg = usePackage({
     aisle,
@@ -383,12 +381,7 @@ function ManualAdd({ householdId }: { householdId: string }) {
         {numField("Fiber (g, optional)", fiber, setFiber)}
       </div>
 
-      {!restaurant && (
-        <>
-          <AisleSelect value={aisle} onChange={setAisle} />
-          {pkg.field}
-        </>
-      )}
+      {!restaurant && pkg.field}
 
       <button className={ui.button} disabled={busy} onClick={save}>{busy ? "Saving…" : "Save food"}</button>
       <SaveError result={result} />
