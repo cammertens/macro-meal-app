@@ -9,14 +9,17 @@ import { formatQuantity, type UnitSystem } from "@/lib/units";
 import { formatAmount } from "@/lib/recipes";
 import { leftText, macroText, nearestChoice, plateMacros, portionChoices } from "@/lib/meals";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
+import { balanceDates, type BalanceMeal, type BalanceSource } from "@/lib/balancePlan";
+import type { Tolerance } from "@/lib/solver";
 import AddPanel from "./AddPanel";
+import BalancePanel, { type PersonBalance } from "./BalancePanel";
 import type { DailyItem, Entry, Slot } from "./types";
 
 const COLUMNS =
   "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id";
 
 export default function WeekPlanner({
-  meals, sources, members, slots, weekStartDay, householdId, unitSystem,
+  meals, sources, members, slots, weekStartDay, householdId, unitSystem, tolerance,
 }: {
   meals: SavedMeal[];
   sources: MealSource[];
@@ -25,6 +28,7 @@ export default function WeekPlanner({
   weekStartDay: number;
   householdId: string;
   unitSystem: UnitSystem;
+  tolerance: Tolerance;
 }) {
   const [today, setToday] = useState<string | null>(null); // from the device, not the server
   const [date, setDate] = useState<string | null>(null);
@@ -32,6 +36,7 @@ export default function WeekPlanner({
   const [daily, setDaily] = useState<DailyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [balance, setBalance] = useState<PersonBalance[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -48,14 +53,15 @@ export default function WeekPlanner({
   const load = useCallback(async () => {
     if (!start || !today) return;
     const supabase = createClient();
-    const end = addDays(start, 6);
+    // Reaches past the week so a dinner that runs into next week is complete.
+    const end = addDays(start, 12);
     // Daily items go on today and later only; past days are left as they were.
     if (end >= today) {
       const fill = await supabase.rpc("fill_daily_items", { p_start: start > today ? start : today, p_end: end });
       if (fill.error) return setError(fill.error.message);
     }
     const [e, d] = await Promise.all([
-      supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", start).lte("plan_date", addDays(start, 12)).order("created_at"),
+      supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", addDays(start, -6)).lte("plan_date", end).order("created_at"),
       supabase.from("daily_items").select("id, member_id, slot_id, saved_meal_id, recipe_id, food_id, servings, quantity_grams").order("created_at"),
     ]);
     const failed = e.error ?? d.error;
@@ -90,6 +96,7 @@ export default function WeekPlanner({
   async function run(action: () => PromiseLike<{ error: { message: string } | null }>) {
     setBusy(true);
     setMsg(null);
+    setBalance(null);
     const { error } = await action();
     if (error) setError(error.message);
     else await load();
@@ -104,14 +111,59 @@ export default function WeekPlanner({
   const dayEntries = entries.filter((e) => e.plan_date === date);
   const dinner = slots.find((s) => s.name === "Dinner");
 
+  // Balance the selected day, plus neighbouring days (today or later) that share its dinner.
+  function suggestBalance() {
+    if (!date || !today) return;
+    const people = members.map((person): PersonBalance => {
+      const { kcal, protein, fat, carbs } = person.targets;
+      if (kcal == null) return { name: person.name, note: "No calorie target set.", result: null };
+      const mine = entries.filter((e) => e.member_id === person.id);
+      if (!mine.some((e) => e.plan_date === date)) return { name: person.name, note: "Nothing planned this day.", result: null };
+      const dinnerMeal = (d: string) => mine.find((e) => e.plan_date === d && e.slot_id === dinner?.id && e.saved_meal_id)?.saved_meal_id;
+      const shared = dinnerMeal(date);
+      const dates = [date];
+      if (shared) {
+        for (let d = addDays(date, -1); dates.length < 7 && d >= today && dinnerMeal(d) === shared; d = addDays(d, -1)) dates.unshift(d);
+        for (let d = addDays(date, 1); dates.length < 7 && dinnerMeal(d) === shared; d = addDays(d, 1)) dates.push(d);
+      }
+      const balanceSources = new Map<string, BalanceSource>(
+        sources.map((s) => [s.key, {
+          name: s.name,
+          per1: s.per1,
+          countUnits: s.portions
+            .filter((p) => /^1 /.test(p.label) && !/\b(cups?|tbsp|tsp|ml|oz|g|lb|fl|serving)\b/i.test(p.label))
+            .map((p) => p.grams),
+        }]),
+      );
+      const balanceMeals = new Map<string, BalanceMeal>(
+        meals.map((m) => [m.id, {
+          id: m.id,
+          name: m.name,
+          usual: m.portions[person.id] ?? 1,
+          countBase: m.parts.find((p) => p.isCount)?.displayAmount ?? null,
+          parts: m.parts,
+        }]),
+      );
+      const targets = { kcal, protein: protein ?? undefined, fat: fat ?? undefined, carbs: carbs ?? undefined };
+      return {
+        name: person.name,
+        note: null,
+        result: balanceDates(dates, mine, dinner?.id ?? "", balanceSources, balanceMeals, targets, tolerance),
+      };
+    });
+    setAdding(false);
+    setMsg(null);
+    setBalance(people);
+  }
+
   return (
     <section className="space-y-4 pb-8">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Week</h1>
         <div className="flex items-center gap-3 text-sm">
-          <button type="button" aria-label="Previous week" className="px-2 text-brand" onClick={() => setDate(addDays(date, -7))}>‹</button>
+          <button type="button" aria-label="Previous week" className="px-2 text-brand" onClick={() => { setDate(addDays(date, -7)); setBalance(null); }}>‹</button>
           <span>{monthDay(start)} – {monthDay(addDays(start, 6))}</span>
-          <button type="button" aria-label="Next week" className="px-2 text-brand" onClick={() => setDate(addDays(date, 7))}>›</button>
+          <button type="button" aria-label="Next week" className="px-2 text-brand" onClick={() => { setDate(addDays(date, 7)); setBalance(null); }}>›</button>
         </div>
       </div>
 
@@ -119,7 +171,7 @@ export default function WeekPlanner({
         {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((d) => {
           const planned = entries.some((e) => e.plan_date === d && e.slot_id === dinner?.id);
           return (
-            <button key={d} type="button" onClick={() => { setDate(d); setAdding(false); setMsg(null); }}
+            <button key={d} type="button" onClick={() => { setDate(d); setAdding(false); setMsg(null); setBalance(null); }}
               className={`rounded-lg py-2 text-center text-xs ${d === date ? "bg-brand text-white" : "bg-white"} ${d === today ? "font-bold" : ""}`}>
               <span className="block">{dayName(d)}</span>
               <span className="block text-base">{Number(d.slice(8))}</span>
@@ -128,7 +180,7 @@ export default function WeekPlanner({
           );
         })}
       </div>
-      <p className="text-xs text-stone-500">● = dinner planned. {date === today ? "Showing today." : <button type="button" className="text-brand underline" onClick={() => setDate(today)}>Back to today</button>}</p>
+      <p className="text-xs text-stone-500">● = dinner planned. {date === today ? "Showing today." : <button type="button" className="text-brand underline" onClick={() => { setDate(today); setBalance(null); }}>Back to today</button>}</p>
 
       {error && <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
       {msg && <p className="rounded-lg bg-brand-soft px-4 py-3 text-sm text-brand">{msg}</p>}
@@ -141,9 +193,22 @@ export default function WeekPlanner({
           onDone={async (m) => { setAdding(false); setMsg(m); await load(); }}
         />
       ) : (
-        <button type="button" className={`${ui.button} w-full`} onClick={() => { setAdding(true); setMsg(null); }}>
+        <button type="button" className={`${ui.button} w-full`} onClick={() => { setAdding(true); setMsg(null); setBalance(null); }}>
           + Add to {dayName(date, "long")}
         </button>
+      )}
+
+      {!adding && !loading && date >= today && dayEntries.length > 0 && !balance && (
+        <button type="button" className={`${ui.ghost} w-full`} disabled={busy} onClick={suggestBalance}>
+          Balance {dayName(date, "long")}
+        </button>
+      )}
+      {balance && (
+        <BalancePanel
+          people={balance} sources={sources} unitSystem={unitSystem}
+          onClose={async () => { setBalance(null); await load(); }}
+          onApplied={async (m) => { setBalance(null); setMsg(m); await load(); }}
+        />
       )}
 
       {loading && <p className="text-sm text-stone-500">Loading the plan…</p>}

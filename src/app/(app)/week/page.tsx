@@ -8,7 +8,7 @@ export default async function WeekPage() {
   const [data, slots, household] = await Promise.all([
     loadMealData(),
     supabase.from("meal_slots").select("id, name, position").order("position"),
-    supabase.from("households").select("week_start_day").maybeSingle(),
+    supabase.from("households").select("week_start_day, kcal_tolerance_pct, macro_tolerance_g").maybeSingle(),
   ]);
   if (slots.error) throw new Error(slots.error.message);
   return (
@@ -17,6 +17,10 @@ export default async function WeekPage() {
       slots={(slots.data ?? []) as { id: string; name: string }[]}
       weekStartDay={Number(household.data?.week_start_day ?? 0)}
       householdId={member?.household_id ?? ""}
+      tolerance={{
+        kcalPct: Number(household.data?.kcal_tolerance_pct ?? 5),
+        macroG: Number(household.data?.macro_tolerance_g ?? 10),
+      }}
     />
   );
 }
