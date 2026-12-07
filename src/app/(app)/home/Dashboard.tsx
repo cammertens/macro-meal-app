@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import MealChecks from "@/components/MealChecks";
 import MealDetail from "./MealDetail";
+import StillEat from "./StillEat";
 import Workouts from "./Workouts";
 import GroceryList from "../grocery/GroceryList";
 import type { UnitSystem } from "@/lib/units";
@@ -229,6 +230,8 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
               Counts everything planned today unless skipped. Confirmed so far: {Math.round(confirmed.kcal)} kcal.
               {burned != null && ` Workouts: about ${Math.round(burned)} kcal, so net ${Math.round(total.kcal - burned)} kcal${t.kcal != null ? ` (${Math.abs(Math.round(t.kcal - total.kcal + burned))} ${t.kcal - total.kcal + burned >= 0 ? "under" : "over"} target)` : ""}.`}
             </p>
+            <StillEat key={person.id} today={today} memberId={person.id} have={total} targets={t} meals={meals} sources={sources}
+              slots={slots} unitSystem={unitSystem} onAdded={async () => { await load(); setPlanVersion((v) => v + 1); }} />
           </div>
 
           <Workouts key={person.id} householdId={householdId} memberId={person.id} name={person.name}
