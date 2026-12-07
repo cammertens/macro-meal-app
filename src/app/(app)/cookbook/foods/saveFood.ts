@@ -9,7 +9,7 @@ export interface NewFood {
   householdId: string;
   name: string;
   brand: string | null;
-  source: "usda" | "manual";
+  source: "usda" | "manual" | "openfoodfacts" | "ai";
   fdcId: number | null;
   per100: Per100;
   /** "ml": a liquid; per100 and every "grams" value are millilitres. */

@@ -12,7 +12,7 @@ export interface FoodRow {
   id: string;
   name: string;
   brand: string | null;
-  source: "usda" | "ai" | "manual";
+  source: "usda" | "ai" | "manual" | "openfoodfacts";
   fdcId: number | null;
   measure: "g" | "ml";
   per100: Per100;
@@ -100,7 +100,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
         carbs_per_100g: p.carbs,
         fiber_per_100g: p.fiber,
         // Once someone edits USDA numbers by hand, they're no longer USDA's.
-        ...(food.source === "usda" ? { source: "manual" } : {}),
+        ...(food.source !== "manual" ? { source: "manual" } : {}),
       })
       .eq("id", food.id);
     done("nutrition", error);
@@ -183,7 +183,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
         <h1 className="text-2xl font-bold">{food.name}</h1>
         <p className="text-sm text-stone-500">
           {food.brand ? `${food.brand} · ` : ""}
-          {food.groceryExclude ? "Restaurant (not on grocery list)" : food.source === "usda" ? "USDA" : "Entered by hand"}
+          {food.groceryExclude ? "Restaurant (not on grocery list)" : food.source === "usda" ? "USDA" : food.source === "openfoodfacts" ? "Open Food Facts" : food.source === "ai" ? "Read from a label photo" : "Entered by hand"}
           {food.archived && " · Hidden"}
         </p>
         {def && (

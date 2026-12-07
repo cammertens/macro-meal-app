@@ -8,9 +8,26 @@ import { USDA_CREDIT, aisleFromCategory, per100Problems, type ParsedUsdaFood, ty
 import { num, ui } from "@/lib/forms";
 import { saveNewFood, type SaveResult } from "../saveFood";
 import { SaveError, usePackage } from "../FoodFields";
+import { PhotoButton, readBarcodePhoto, readLabelPhoto } from "./PhotoTools";
+import { OFF_CREDIT } from "@/lib/openfoodfacts";
+import type { LabelDraft } from "@/lib/labelRead";
 
 export default function AddFood({ householdId, returnTo = null }: { householdId: string; returnTo?: string | null }) {
   const [mode, setMode] = useState<"usda" | "manual">("usda");
+  const [label, setLabel] = useState<{ draft: LabelDraft; n: number } | null>(null);
+  const [labelBusy, setLabelBusy] = useState(false);
+  const [labelError, setLabelError] = useState<string | null>(null);
+  async function onLabel(file: File) {
+    setLabelBusy(true);
+    setLabelError(null);
+    try {
+      const draft = await readLabelPhoto(file);
+      setLabel((old) => ({ draft, n: (old?.n ?? 0) + 1 }));
+    } catch (e) {
+      setLabelError(e instanceof Error ? e.message : "Couldn't read that photo.");
+    }
+    setLabelBusy(false);
+  }
   const after = (id: string) => (returnTo ? `${returnTo}?addedFood=${id}` : `/cookbook/foods/${id}`);
   return (
     <section className="space-y-4">
@@ -27,7 +44,18 @@ export default function AddFood({ householdId, returnTo = null }: { householdId:
           </button>
         ))}
       </div>
-      {mode === "usda" ? <UsdaAdd householdId={householdId} after={after} /> : <ManualAdd householdId={householdId} after={after} />}
+      {mode === "usda" ? (
+        <UsdaAdd householdId={householdId} after={after} />
+      ) : (
+        <>
+          <div className={`${ui.card} space-y-2`}>
+            <PhotoButton label="Take a photo of the nutrition label" busy={labelBusy} onPhoto={onLabel} />
+            <p className="text-xs text-stone-500">The photo is sent to Google&apos;s free AI, which may keep it. Photograph the label only.</p>
+            {labelError && <p className="text-sm text-red-700">{labelError}</p>}
+          </div>
+          <ManualAdd key={label?.n ?? 0} householdId={householdId} after={after} initial={label?.draft ?? null} />
+        </>
+      )}
     </section>
   );
 }
@@ -46,6 +74,33 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
   const [picked, setPicked] = useState<ParsedUsdaFood | null>(null);
   const searchId = useRef(0);
   const [more, setMore] = useState<{ q: string; branded: boolean; page: number; total: number; hasMore: boolean } | null>(null);
+
+  async function onBarcode(file: File) {
+    const id = ++searchId.current;
+    setBusy(true);
+    setError(null);
+    setPicked(null);
+    setHits(null);
+    setMore(null);
+    try {
+      const code = await readBarcodePhoto(file);
+      if (!code) {
+        setError("Couldn't read the barcode. Fill the frame with it, flat and well lit, or type the number under it in the search box.");
+      } else {
+        setQ(code);
+        const res = await fetch(`/api/barcode?code=${code}`);
+        const body = await res.json();
+        if (id !== searchId.current) return;
+        if (!res.ok) setError(body.error ?? "Lookup failed.");
+        else if (body.off) setPicked(body.off);
+        else if (body.hits.length === 0) setError(`No product found for ${code}. Use "Enter by hand" with the nutrition label.`);
+        else setHits(body.hits);
+      }
+    } catch {
+      setError("Couldn't read or look up that photo. Try again.");
+    }
+    setBusy(false);
+  }
 
   async function search(e?: React.FormEvent) {
     e?.preventDefault();
@@ -115,7 +170,8 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
   }
 
   return (
-    <div className={ui.card}>
+    <div className={`${ui.card} space-y-3`}>
+      <PhotoButton label="Scan a barcode (take a photo)" busy={busy} onPhoto={onBarcode} />
       <form onSubmit={search} className="space-y-3">
         <input className={ui.input} placeholder="Name, brand or barcode number" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="flex items-center gap-2 text-sm">
@@ -173,6 +229,8 @@ function UsdaReview(props: {
   const u = food.measure === "ml" ? "mL" : "g";
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
+  const off = food.dataType === "Open Food Facts";
+  const source = off ? "openfoodfacts" : "usda";
 
   const blocked = food.issues.length > 0 || !food.per100;
 
@@ -185,8 +243,8 @@ function UsdaReview(props: {
       householdId: props.householdId,
       name,
       brand: brand || null,
-      source: "usda",
-      fdcId: food.fdcId,
+      source,
+      fdcId: off ? null : food.fdcId,
       per100: food.per100,
       measure: food.measure,
       aisle,
@@ -253,7 +311,7 @@ function UsdaReview(props: {
 
       <button className={ui.button} disabled={busy || blocked} onClick={save}>{busy ? "Saving…" : "Save food"}</button>
       <SaveError result={result} />
-      <p className="text-xs text-stone-400">{USDA_CREDIT} (FDC {food.fdcId}, {food.dataType})</p>
+      <p className="text-xs text-stone-400">{off ? OFF_CREDIT : `${USDA_CREDIT} (FDC ${food.fdcId}, ${food.dataType})`}</p>
     </div>
   );
 }
@@ -263,23 +321,24 @@ function UsdaReview(props: {
 // or per-100 g values.
 // ---------------------------------------------------------------------
 
-function ManualAdd({ householdId, after }: { householdId: string; after: (id: string) => string }) {
+function ManualAdd({ householdId, after, initial }: { householdId: string; after: (id: string) => string; initial: LabelDraft | null }) {
+  const start = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n));
   const router = useRouter();
-  const [name, setName] = useState("");
-  const [brand, setBrand] = useState("");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [brand, setBrand] = useState(initial?.brand ?? "");
   const [restaurant, setRestaurant] = useState(false);
   const [basis, setBasis] = useState<"serving" | "100g">("serving");
-  const [servingLabel, setServingLabel] = useState("1 serving");
-  const [servingGrams, setServingGrams] = useState("");
+  const [servingLabel, setServingLabel] = useState(initial?.servingLabel ?? "1 serving");
+  const [servingGrams, setServingGrams] = useState(start(initial?.servingAmount));
   const [weightUnknown, setWeightUnknown] = useState(false);
-  const [liquid, setLiquid] = useState(false);
+  const [liquid, setLiquid] = useState(initial?.liquid ?? false);
   const measure = liquid && !restaurant ? "ml" : "g";
   const u = measure === "ml" ? "mL" : "g";
-  const [kcal, setKcal] = useState("");
-  const [protein, setProtein] = useState("");
-  const [fat, setFat] = useState("");
-  const [carbs, setCarbs] = useState("");
-  const [fiber, setFiber] = useState("");
+  const [kcal, setKcal] = useState(start(initial?.kcal));
+  const [protein, setProtein] = useState(start(initial?.protein));
+  const [fat, setFat] = useState(start(initial?.fat));
+  const [carbs, setCarbs] = useState(start(initial?.carbs));
+  const [fiber, setFiber] = useState(start(initial?.fiber));
   // Aisle isn't shown; a guess from the name only picks the default "Buy as" size.
   const aisle: Aisle = aisleFromCategory(name);
   const sg = num(servingGrams);
@@ -335,7 +394,7 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
       householdId,
       name,
       brand: brand || null,
-      source: "manual",
+      source: initial ? "ai" : "manual",
       fdcId: null,
       per100,
       measure,
@@ -359,6 +418,12 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
 
   return (
     <div className={`${ui.card} space-y-4`}>
+      {initial && (
+        <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+          <p>Read from your photo. Check every number against the label before saving.</p>
+          {initial.warnings.map((w) => <p key={w}>{w}</p>)}
+        </div>
+      )}
       <label className={ui.label}>
         Name
         <input className={ui.input} value={name} maxLength={120} placeholder="e.g. Flamin' Hot Cheetos" onChange={(e) => setName(e.target.value)} />
