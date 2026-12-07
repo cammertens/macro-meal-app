@@ -108,3 +108,29 @@ function round(n: number, places: number): number {
   const f = 10 ** places;
   return Math.round(n * f) / f;
 }
+
+// ---------- body measurements (profile screen) ----------
+// Stored metric (height_cm to 0.1, weight_kg to 0.01); shown in US units by default.
+
+export const CM_PER_IN = 2.54;
+
+/** Feet + inches -> cm, rounded to 0.1 cm (what the database keeps). */
+export function ftInToCm(feet: number, inches: number): number {
+  return Math.round((feet * 12 + inches) * CM_PER_IN * 10) / 10;
+}
+
+/** cm -> whole feet + inches rounded to the nearest 0.5 in. */
+export function cmToFtIn(cm: number): { feet: number; inches: number } {
+  const totalIn = Math.round((cm / CM_PER_IN) * 2) / 2;
+  return { feet: Math.floor(totalIn / 12), inches: totalIn - Math.floor(totalIn / 12) * 12 };
+}
+
+/** lb -> kg, rounded to 0.01 kg (what the database keeps). */
+export function lbToKg(lb: number): number {
+  return Math.round((lb * G_PER_LB) / 10) / 100;
+}
+
+/** kg -> lb, rounded to 0.1 lb. */
+export function kgToLb(kg: number): number {
+  return Math.round(((kg * 1000) / G_PER_LB) * 10) / 10;
+}

@@ -5,7 +5,11 @@ import {
   mifflinStJeor, harrisBenedictRevised, katchMcArdle, calculateBmr, tdee,
   ageOn, targetBelowBmr, remainingCarbsG, workoutKcal,
 } from "./calc.ts";
-import { parseUnit, parseQuantity, toGrams, densityFromPortions, formatMass, G_PER_LB } from "./units.ts";
+import {
+  parseUnit, parseQuantity, toGrams, densityFromPortions, formatMass, G_PER_LB,
+  ftInToCm, cmToFtIn, lbToKg, kgToLb,
+} from "./units.ts";
+import { localDateString } from "./dates.ts";
 import { solvePortions, checkDay } from "./solver.ts";
 
 const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
@@ -128,4 +132,19 @@ test("checkDay catches AI arithmetic", () => {
   assert.equal(c.within.kcal, false); // band is +/-100
   assert.equal(c.within.protein, true);
   assert.equal(c.ok, false);
+});
+
+// ---------- profile measurements ----------
+test("height and weight round-trip through what the database stores", () => {
+  assert.equal(ftInToCm(5, 10), 177.8);
+  assert.deepEqual(cmToFtIn(177.8), { feet: 5, inches: 10 });
+  assert.deepEqual(cmToFtIn(ftInToCm(5, 4.5)), { feet: 5, inches: 4.5 });
+  assert.deepEqual(cmToFtIn(ftInToCm(6, 0)), { feet: 6, inches: 0 });
+  // every 0.1 lb from 90 to 400 survives storage at 0.01 kg
+  for (let t = 900; t <= 4000; t++) assert.equal(kgToLb(lbToKg(t / 10)), t / 10);
+});
+
+test("local date uses the device's calendar day, not UTC", () => {
+  assert.equal(localDateString(new Date(2026, 11, 6, 21, 30)), "2026-12-06");
+  assert.equal(localDateString(new Date(2026, 0, 5, 0, 1)), "2026-01-05");
 });
