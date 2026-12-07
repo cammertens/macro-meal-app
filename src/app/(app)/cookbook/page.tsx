@@ -3,29 +3,36 @@ import { createClient, getCurrentMember } from "@/lib/supabase/server";
 import type { RecipeListItem } from "@/lib/recipes";
 import RecipeList from "./RecipeList";
 import FoodList, { type FoodListItem } from "./FoodList";
+import MealList from "./meals/MealList";
+import { loadMealData } from "./meals/loadMeals";
 
 // Cookbook: Recipes (phase 2b) and Foods (the ingredients everything is built from).
 export default async function CookbookPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { tab } = await searchParams;
-  const active = tab === "foods" ? "foods" : "recipes";
+  const active = tab === "foods" || tab === "meals" ? tab : "recipes";
 
   return (
     <section className="space-y-4">
       <h1 className="text-2xl font-bold">Cookbook</h1>
-      <nav className="grid grid-cols-2 gap-2 rounded-lg bg-stone-200 p-1">
-        {(["recipes", "foods"] as const).map((t) => (
+      <nav className="grid grid-cols-3 gap-2 rounded-lg bg-stone-200 p-1">
+        {(["recipes", "meals", "foods"] as const).map((t) => (
           <Link
             key={t}
             href={`/cookbook?tab=${t}`}
             className={`rounded-md py-2 text-center text-sm font-semibold ${active === t ? "bg-white shadow-sm" : "text-stone-600"}`}
           >
-            {t === "recipes" ? "Recipes" : "Foods"}
+            {t === "recipes" ? "Recipes" : t === "meals" ? "Meals" : "Foods"}
           </Link>
         ))}
       </nav>
-      {active === "foods" ? <Foods /> : <Recipes />}
+      {active === "foods" ? <Foods /> : active === "meals" ? <Meals /> : <Recipes />}
     </section>
   );
+}
+
+async function Meals() {
+  const { meals, sources, members } = await loadMealData();
+  return <MealList meals={meals} sources={sources} members={members} />;
 }
 
 async function Recipes() {

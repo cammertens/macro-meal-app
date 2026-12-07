@@ -344,6 +344,35 @@ select t_assert((select count(*) from grocery_needs(date '2027-01-01', date '202
 select t_assert((select count(*) from plan_conflicts(date '2027-01-04', date '2027-01-05', 3)) = 0, 'Eve sees no conflicts in A');
 select t_assert(copy_plan_day(date '2027-01-04', date '2027-01-05', 3, 'overwrite') = 0, 'Eve cannot copy A''s day');
 
+-- ---------- saved meals ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into t_vars select 'meal', save_saved_meal(null, ' Tacos ', 'plated', false, array['Dinner'],
+  jsonb_build_array(
+    jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'quantity_grams', 100,
+      'display_amount', 4, 'display_unit', '1 shell', 'is_count', true),
+    jsonb_build_object('recipe_id', (select id from recipes where title = 'Chicken rice bowl'), 'servings', 1, 'mode', 'same')),
+  (select jsonb_agg(jsonb_build_object('member_id', id, 'multiplier', 0.75)) from members where display_name = 'Wife'));
+select t_assert((select name = 'Tacos' and tags = array['dinner'] from saved_meals), 'saved meal stored and cleaned');
+select t_assert((select count(*) from saved_meal_parts) = 2 and (select multiplier from saved_meal_portions) = 0.75, 'parts and usual portion stored');
+select t_expect_error($$select save_saved_meal((select v::uuid from t_vars where k='meal'), 'Tacos', 'plated', false, '{}',
+  jsonb_build_array(jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'quantity_grams', 100,
+    'display_amount', 2.5, 'display_unit', '1 shell', 'is_count', true)))$$, 'counted item must be a whole number');
+select t_assert((select count(*) from saved_meal_parts) = 2, 'failed edit keeps the old parts');
+select t_expect_error($$select save_saved_meal(null, 'Empty', 'plated', false, '{}', '[]')$$, 'meal needs an item');
+select t_expect_error($$select save_saved_meal(null, 'Stolen', 'plated', false, '{}',
+  jsonb_build_array(jsonb_build_object('food_id', (select v::uuid from t_vars where k='eveFood'), 'quantity_grams', 10)))$$, 'cannot use another household food');
+select t_expect_error($$delete from recipes where title = 'Chicken rice bowl'$$, 'recipe used in a saved meal cannot be deleted');
+select t_expect_error($$update saved_meals set created_by = null$$, 'created_by not writable');
+select t_as('00000000-0000-0000-0000-00000000000b');
+select t_assert((select count(*) from saved_meals) = 1, 'wife sees the household meal');
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_assert((select count(*) from saved_meals) + (select count(*) from saved_meal_parts) + (select count(*) from saved_meal_portions) = 0,
+  'another household sees no saved meals or portions');
+select t_expect_error($$select save_saved_meal((select v::uuid from t_vars where k='meal'), 'Hijack', 'plated', false, '{}',
+  jsonb_build_array(jsonb_build_object('food_id', (select id from foods limit 1), 'quantity_grams', 10)))$$, 'cannot edit another household meal');
+select t_expect_error($$insert into saved_meal_portions select v::uuid, (select v::uuid from t_vars where k='meal'),
+  (select v::uuid from t_vars where k='eveMember'), 1 from t_vars where k='hB'$$, 'cannot attach own portion to another household meal');
+
 -- ---------- Regenerating the code locks out the old one ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 select regenerate_invite_code();
