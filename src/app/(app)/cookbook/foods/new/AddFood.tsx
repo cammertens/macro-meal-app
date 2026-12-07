@@ -250,6 +250,9 @@ function UsdaReview(props: {
       aisle,
       packageGrams: pkg.grams,
       packageLabel: pkg.label,
+      packName: pkg.packName,
+      packCount: pkg.packCount,
+      packItem: pkg.packItem,
       groceryExclude: false,
       portions: food.portions.map((p, i) => ({ label: p.label, grams: p.grams, isDefault: i === defaultIdx })),
     });
@@ -401,6 +404,9 @@ function ManualAdd({ householdId, after, initial }: { householdId: string; after
       aisle: restaurant ? "other" : aisle,
       packageGrams: restaurant ? null : pkg.grams,
       packageLabel: restaurant ? null : pkg.label,
+      packName: restaurant ? null : pkg.packName,
+      packCount: restaurant ? null : pkg.packCount,
+      packItem: restaurant ? null : pkg.packItem,
       groceryExclude: restaurant,
       portions,
     });

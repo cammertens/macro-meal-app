@@ -19,6 +19,9 @@ export interface FoodRow {
   aisle: Aisle;
   packageGrams: number | null;
   packageLabel: string | null;
+  packName: string | null;
+  packCount: number | null;
+  packItem: string | null;
   groceryExclude: boolean;
   archived: boolean;
   usedInRecipes: boolean;
@@ -55,7 +58,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
     aisle,
     measure: food.measure,
     portions: portions.map((p) => ({ label: p.label, grams: p.grams })),
-    initial: { grams: food.packageGrams, label: food.packageLabel },
+    initial: { grams: food.packageGrams, label: food.packageLabel, packName: food.packName, packCount: food.packCount, packItem: food.packItem },
   });
 
   async function saveDetails() {
@@ -70,6 +73,9 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
         grocery_exclude: restaurant,
         package_grams: restaurant ? null : pkg.grams,
         package_label: restaurant ? null : pkg.label,
+        pack_name: restaurant ? null : pkg.packName,
+        pack_count: restaurant ? null : pkg.packCount,
+        pack_item: restaurant ? null : pkg.packItem,
       })
       .eq("id", food.id);
     done("details", error?.code === "23505" ? { message: "You already have a food with this name and brand." } : error);

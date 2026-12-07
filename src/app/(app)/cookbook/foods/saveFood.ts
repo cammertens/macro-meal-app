@@ -17,6 +17,9 @@ export interface NewFood {
   aisle: Aisle;
   packageGrams: number | null;
   packageLabel: string | null;
+  packName?: string | null;
+  packCount?: number | null;
+  packItem?: string | null;
   groceryExclude: boolean;
   portions: { label: string; grams: number; isDefault: boolean }[];
 }
@@ -45,6 +48,9 @@ export async function saveNewFood(f: NewFood): Promise<SaveResult> {
       aisle: f.aisle,
       package_grams: f.packageGrams,
       package_label: f.packageLabel,
+      pack_name: f.packName ?? null,
+      pack_count: f.packCount ?? null,
+      pack_item: f.packItem ?? null,
       grocery_exclude: f.groceryExclude,
     })
     .select("id")

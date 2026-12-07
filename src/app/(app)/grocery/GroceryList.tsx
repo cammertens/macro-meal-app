@@ -7,16 +7,15 @@ import { ui } from "@/lib/forms";
 import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay } from "@/lib/plan";
 import { formatQuantity, type Measure, type UnitSystem } from "@/lib/units";
-import { packageText } from "@/lib/packages";
-import { defaultFrom, itemState, listKey, type ItemState, type Trip } from "@/lib/grocery";
+import { itemPortion } from "@/lib/packages";
+import { buyText, defaultFrom, itemState, listKey, type ItemState, type SoldAs, type Trip } from "@/lib/grocery";
 
 interface Item {
   foodId: string;
   name: string;
   measure: Measure;
   needed: number;
-  packages: number | null;
-  packageLabel: string | null;
+  sold: SoldAs;
   leftover: number;
   state: ItemState;
 }
@@ -61,7 +60,7 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
     const [needs, checks, foods] = await Promise.all([
       supabase.rpc("grocery_needs", { p_start_date: from, p_end_date: through }),
       supabase.from("grocery_checks").select("food_id, status, needed").eq("list_start", key),
-      supabase.from("foods").select("id, brand, measure"),
+      supabase.from("foods").select("id, brand, measure, pack_name, pack_count, pack_item, package_grams, food_portions(label, grams)"),
     ]);
     const failed = needs.error ?? checks.error ?? foods.error;
     if (failed) return setError(failed.message);
@@ -73,14 +72,26 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
         .map((n): Item => {
           const needed = Number(n.needed_grams);
           const check = checkBy.get(n.food_id);
-          const brand = foodBy.get(n.food_id)?.brand;
+          const food = foodBy.get(n.food_id);
+          const brand = food?.brand;
+          const portions = ((food?.food_portions ?? []) as Row[]).map((p) => ({ label: String(p.label), grams: Number(p.grams) }));
+          const found = itemPortion(portions);
+          const count = food?.pack_count == null ? null : Number(food.pack_count);
+          const sold: SoldAs = {
+            packName: food?.pack_name ?? null,
+            packCount: count,
+            packItem: food?.pack_item ?? found?.item ?? null,
+            // A counted package defines the item weight; otherwise use the food's own serving.
+            itemGrams: count && food?.package_grams ? Number(food.package_grams) / count : (found?.grams ?? null),
+            packages: n.packages == null ? null : Number(n.packages),
+            packageLabel: n.package_label,
+          };
           return {
             foodId: n.food_id,
             name: brand ? `${n.name} · ${brand}` : n.name,
-            measure: foodBy.get(n.food_id)?.measure ?? "g",
+            measure: food?.measure ?? "g",
             needed,
-            packages: n.packages == null ? null : Number(n.packages),
-            packageLabel: n.package_label,
+            sold,
             leftover: Number(n.leftover_grams),
             state: itemState(needed, check ? { status: check.status, needed: check.needed == null ? null : Number(check.needed) } : undefined),
           };
@@ -148,7 +159,9 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
   const inCart = (items ?? []).filter((i) => i.state === "bought");
   const have = (items ?? []).filter((i) => i.state === "have");
 
-  const line = (i: Item) => (
+  const line = (i: Item) => {
+    const text = buyText(i.sold, i.needed, i.leftover, (n) => formatQuantity(n, i.measure, unitSystem));
+    return (
     <li key={i.foodId} className="flex items-start gap-3 py-2">
       <input
         type="checkbox" className="mt-1 h-5 w-5 shrink-0" aria-label={`${i.name} in cart`} disabled={busy}
@@ -156,13 +169,11 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
       />
       <div className="min-w-0 flex-1">
         <p className={i.state === "bought" ? "text-stone-400 line-through" : "font-medium"}>{i.name}</p>
-        <p className="text-sm">
-          {i.packages != null && i.packageLabel ? packageText(i.packages, i.packageLabel) : formatQuantity(i.needed, i.measure, unitSystem)}
-        </p>
+        <p className="text-sm">{text.buy}</p>
+        {text.detail && <p className="text-xs text-stone-500">{text.detail}</p>}
         <p className="text-xs text-stone-500">
-          {i.packages != null
-            ? `Need ${formatQuantity(i.needed, i.measure, unitSystem)}${i.leftover > 0.5 ? ` · ${formatQuantity(i.leftover, i.measure, unitSystem)} left over` : ""}`
-            : <>No store size set. <Link className="underline" href={`/cookbook/foods/${i.foodId}`}>Set one</Link></>}
+          {text.missing && <>{text.missing} </>}
+          <Link className="underline" href={`/cookbook/foods/${i.foodId}`}>{text.missing ? "Set it" : "Edit"}</Link>
         </p>
         {i.state === "more" && <p className="text-xs text-amber-800">The plan needs more than when you ticked this. Check again.</p>}
       </div>
@@ -173,7 +184,8 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
         </button>
       )}
     </li>
-  );
+    );
+  };
 
   return (
     <section className="space-y-4 pb-8">

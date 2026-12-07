@@ -11,7 +11,7 @@ import {
 } from "@/lib/recipeImport";
 import FoodMatcher, { type MyFood } from "../../FoodMatcher";
 import { canMeasure, isPlainWater, rankCandidates } from "@/lib/autoMatch";
-import { defaultPackage } from "@/lib/packages";
+import { newFoodPackage } from "@/lib/packages";
 import type { ParsedUsdaFood } from "@/lib/usda";
 import { saveNewFood } from "../../foods/saveFood";
 import { findOnUsda } from "./autoMatchLine";
@@ -197,7 +197,7 @@ export default function RecipeImport({
       if (!id) {
         const servingIdx = food.portions.findIndex((p) => p.isServing);
         const defaultIdx = servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1;
-        const pkg = defaultPackage(food.aisleGuess, food.portions, food.measure);
+        const pkg = newFoodPackage(food.aisleGuess, food.portions, food.measure);
         const r = await saveNewFood({
           householdId,
           name: food.name,
@@ -207,8 +207,7 @@ export default function RecipeImport({
           per100: food.per100,
           measure: food.measure,
           aisle: food.aisleGuess,
-          packageGrams: pkg?.grams ?? null,
-          packageLabel: pkg?.label ?? null,
+          ...pkg,
           groceryExclude: false,
           portions: food.portions.map((p, i) => ({ label: p.label, grams: p.grams, isDefault: i === defaultIdx })),
         });

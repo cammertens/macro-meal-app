@@ -419,6 +419,16 @@ select t_assert((select count(*) from meal_plan_entries where plan_date between 
 delete from saved_meals where id = pg_temp.v('meal');
 select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-02') = 4, 'deleting a meal keeps what was planned');
 
+-- ---------- foods sold as a loaf, can, pack ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+update foods set pack_name = 'box', pack_count = 8, pack_item = 'serving' where name = 'Pasta, dry';
+select t_assert((select pack_name from foods where name = 'Pasta, dry') = 'box', 'member sets how a food is sold');
+select t_expect_error($$update foods set pack_item = null where name = 'Pasta, dry'$$, 'a count needs to say what is counted');
+select t_as('00000000-0000-0000-0000-00000000000e');
+update foods set pack_name = 'can' where name = 'Pasta, dry';
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select pack_name from foods where name = 'Pasta, dry') = 'box', 'outsider cannot change how a food is sold');
+
 -- ---------- grocery trips ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 insert into grocery_trips (household_id, start_date, end_date) select private.my_household_id(), '2027-01-04', '2027-01-07';

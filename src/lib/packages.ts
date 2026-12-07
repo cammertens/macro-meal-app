@@ -99,3 +99,60 @@ export function defaultPackage(aisle: Aisle, portions: Portion[], measure: Measu
 export function packageText(packages: number, label: string): string {
   return packages === 1 ? `1 × ${label}` : `${packages} × ${label}`;
 }
+
+// Things sold as a unit ("1 loaf", "2 cans"). How much is inside comes from the
+// label of the product actually bought, so it is never guessed (a dozen is 12).
+
+export const PACK_NAMES = ["pack", "bag", "loaf", "can", "carton", "jar", "box", "bottle", "bunch", "dozen"] as const;
+
+const ITEM = /^1\s+(tortilla|slice|bun|egg|bagel|muffin|roll|wrap|pita|patty|link|bar|waffle)s?\b/i;
+
+/** The countable thing a food comes in, from its own servings ("1 slice" = 45 g). */
+export function itemPortion(portions: Portion[]): { item: string; grams: number } | null {
+  for (const p of portions) {
+    const m = ITEM.exec(p.label.trim());
+    if (m && p.grams > 0) return { item: m[1].toLowerCase(), grams: p.grams };
+  }
+  return null;
+}
+
+export interface Pack {
+  name: string;
+  count: number | null;
+  item: string | null;
+  grams: number | null;
+}
+
+/** For a new food: is it obviously sold as a unit? */
+export function guessPack(aisle: Aisle, portions: Portion[]): Pack | null {
+  const found = itemPortion(portions);
+  const item = found?.item ?? null;
+  const pack = (name: string): Pack => ({ name, count: null, item, grams: null });
+  if (item === "egg" && aisle === "dairy_eggs") return { name: "dozen", count: 12, item, grams: round1(12 * found!.grams) };
+  if (item && ["tortilla", "wrap", "bun", "roll", "bagel", "muffin", "pita"].includes(item)) return pack("pack");
+  if (item === "slice" && aisle === "bakery") return pack("loaf");
+  if (item === "slice" && (aisle === "dairy_eggs" || aisle === "deli")) return pack("pack");
+  if (aisle === "canned") return pack("can");
+  return null;
+}
+
+/** "1 loaf", "2 cans", "8 slices", "1 dozen". */
+export function plural(n: number, word: string): string {
+  if (n === 1 || word === "dozen") return `${n} ${word}`;
+  if (word === "loaf") return `${n} loaves`;
+  if (word === "patty") return `${n} patties`;
+  return `${n} ${word}${/(s|x|ch|sh)$/.test(word) ? "es" : "s"}`;
+}
+
+/** The "how it's sold" fields for a food saved without anyone picking. */
+export function newFoodPackage(aisle: Aisle, portions: Portion[], measure: Measure = "g") {
+  const unit = guessPack(aisle, portions);
+  if (unit) {
+    return {
+      packageGrams: unit.grams, packageLabel: unit.grams ? unit.name : null,
+      packName: unit.name, packCount: unit.count, packItem: unit.item,
+    };
+  }
+  const size = defaultPackage(aisle, portions, measure);
+  return { packageGrams: size?.grams ?? null, packageLabel: size?.label ?? null, packName: null, packCount: null, packItem: null };
+}

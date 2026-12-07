@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ui } from "@/lib/forms";
 import { USDA_CREDIT, type ParsedUsdaFood, type UsdaSearchHit } from "@/lib/usda";
-import { defaultPackage } from "@/lib/packages";
+import { newFoodPackage } from "@/lib/packages";
 import type { Measure, Portion } from "@/lib/units";
 import { saveNewFood } from "./foods/saveFood";
 
@@ -95,7 +95,7 @@ export default function FoodMatcher(props: {
       }
       const servingIdx = food.portions.findIndex((p) => p.isServing);
       const defaultIdx = servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1;
-      const pkg = defaultPackage(food.aisleGuess, food.portions, food.measure);
+      const pkg = newFoodPackage(food.aisleGuess, food.portions, food.measure);
       const r = await saveNewFood({
         householdId: props.householdId,
         name: food.name,
@@ -105,8 +105,7 @@ export default function FoodMatcher(props: {
         per100: food.per100,
         measure: food.measure,
         aisle: food.aisleGuess,
-        packageGrams: pkg?.grams ?? null,
-        packageLabel: pkg?.label ?? null,
+        ...pkg,
         groceryExclude: false,
         portions: food.portions.map((p, i) => ({ label: p.label, grams: p.grams, isDefault: i === defaultIdx })),
       });
