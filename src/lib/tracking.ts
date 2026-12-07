@@ -65,3 +65,15 @@ export function dayConfirmed(entries: Tracked[]): boolean {
 export function stateUpdate(to: MealState, now: string): { eaten_at: string | null; skipped_at: string | null } {
   return { eaten_at: to === "eaten" ? now : null, skipped_at: to === "skipped" ? now : null };
 }
+
+/** What to cook for a set of planned entries (everyone's, over the chosen days). Skipped ones don't count. */
+export function cookList(entries: Tracked[]): { foods: Map<string, number>; recipes: Map<string, number> } {
+  const foods = new Map<string, number>(); // food id -> g or ml
+  const recipes = new Map<string, number>(); // recipe id -> servings
+  for (const e of entries) {
+    if (e.skipped_at) continue;
+    if (e.recipe_id) recipes.set(e.recipe_id, (recipes.get(e.recipe_id) ?? 0) + Number(e.servings));
+    else if (e.food_id) foods.set(e.food_id, (foods.get(e.food_id) ?? 0) + Number(e.quantity_grams));
+  }
+  return { foods, recipes };
+}

@@ -19,6 +19,7 @@ export default async function HomePage() {
       slots={(slots.data ?? []) as { id: string; name: string }[]}
       weekStartDay={Number(household.data?.week_start_day ?? 0)}
       meId={member?.id ?? ""}
+      unitSystem={data.unitSystem}
     />
   );
 }

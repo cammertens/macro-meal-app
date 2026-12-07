@@ -189,6 +189,7 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
 
   return (
     <section className="space-y-4 pb-8">
+      <Link href="/home" className="text-sm text-brand">‹ Home</Link>
       <h1 className="text-2xl font-bold">Grocery</h1>
 
       {from && through && (

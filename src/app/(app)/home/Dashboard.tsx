@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import MealChecks from "@/components/MealChecks";
+import MealDetail from "./MealDetail";
+import type { UnitSystem } from "@/lib/units";
 import { ui } from "@/lib/forms";
 import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay, weekStartOf } from "@/lib/plan";
@@ -26,19 +28,21 @@ const COLUMNS =
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export default function Dashboard({ meals, sources, members, slots, weekStartDay, meId }: {
+export default function Dashboard({ meals, sources, members, slots, weekStartDay, meId, unitSystem }: {
   meals: SavedMeal[];
   sources: MealSource[];
   members: MealMember[];
   slots: { id: string; name: string }[];
   weekStartDay: number;
   meId: string;
+  unitSystem: UnitSystem;
 }) {
   const [today, setToday] = useState<string | null>(null);
   const [personId, setPersonId] = useState(meId);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [burned, setBurned] = useState<number | null>(null);
   const [grocery, setGrocery] = useState<{ left: number; total: number } | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,14 +57,16 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
     const from = defaultFrom(today, trip.data as Trip | null);
     const through = addDays(from, 6);
     const weekEnd = addDays(start, 6);
+    // Leftover nights can run into next week.
+    const ahead = addDays(today, 6) > weekEnd ? addDays(today, 6) : weekEnd;
     // Daily items must be on the plan before anything is added up. Two calls:
     // after several trips the shopping dates can be far past this week.
-    for (const range of [{ p_start: today, p_end: weekEnd }, { p_start: from, p_end: through }]) {
+    for (const range of [{ p_start: today, p_end: ahead }, { p_start: from, p_end: through }]) {
       const fill = await supabase.rpc("fill_daily_items", range);
       if (fill.error) return setError(fill.error.message);
     }
     const [week, needs, checks] = await Promise.all([
-      supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", start).lte("plan_date", weekEnd).order("created_at"),
+      supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", start).lte("plan_date", ahead).order("created_at"),
       supabase.rpc("grocery_needs", { p_start_date: from, p_end_date: through }),
       supabase.from("grocery_checks").select("food_id, status, needed").eq("list_start", listKey(trip.data as Trip | null)),
     ]);
@@ -110,6 +116,21 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
     return null;
   };
 
+  // Everyone's plates of this meal: today, then each following day that has it too.
+  const cookDays = (g: Entry[]) => {
+    const first = g[0];
+    const same = (e: Entry) =>
+      e.slot_id === first.slot_id &&
+      (first.saved_meal_id ? e.saved_meal_id === first.saved_meal_id : !e.saved_meal_id && sourceKey(e) === sourceKey(first));
+    const days: Entry[][] = [];
+    for (let i = 0; i < 7; i++) {
+      const found = (entries ?? []).filter((e) => e.plan_date === addDays(today, i) && same(e));
+      if (!found.length) break;
+      days.push(found);
+    }
+    return days;
+  };
+
   async function setState(group: Entry[], to: MealState) {
     setBusy(true);
     const { error } = await createClient().from("meal_plan_entries")
@@ -142,7 +163,6 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   const t = person.targets;
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const pastDays = weekDays.filter((d) => d <= today && mine.some((e) => e.plan_date === d));
-  const dinner = slots.find((s) => s.name === "Dinner");
 
   return (
     <section className="space-y-4 pb-8">
@@ -153,7 +173,7 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
       {members.length > 1 && (
         <div className="flex flex-wrap gap-2">
           {members.map((m) => (
-            <button key={m.id} type="button" onClick={() => setPersonId(m.id)}
+            <button key={m.id} type="button" onClick={() => { setPersonId(m.id); setOpen(null); }}
               className={`rounded-full border px-3 py-1 text-sm ${m.id === person.id ? "border-brand bg-brand-soft text-brand" : "border-stone-300"}`}>
               {m.name}
             </button>
@@ -183,11 +203,18 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
                       const extra = amountText(g);
                       return (
                         <li key={g[0].group_id ?? g[0].id} className="py-2">
-                          <p className={`text-sm font-medium ${state === "skipped" ? "text-stone-400 line-through" : ""}`}>
-                            {titleOf(g)}{extra && <span className="font-normal text-stone-500"> · {extra}</span>}
-                          </p>
+                          <button type="button" className="block w-full text-left" aria-expanded={open === (g[0].group_id ?? g[0].id)}
+                            onClick={() => setOpen(open === (g[0].group_id ?? g[0].id) ? null : (g[0].group_id ?? g[0].id))}>
+                            <span className={`text-sm font-medium ${state === "skipped" ? "text-stone-400 line-through" : ""}`}>
+                              {titleOf(g)}{extra && <span className="font-normal text-stone-500"> · {extra}</span>}
+                            </span>
+                            <span className="ml-2 text-xs text-brand">{open === (g[0].group_id ?? g[0].id) ? "Hide ▲" : "How to make ▼"}</span>
+                          </button>
                           {state !== "skipped" && <p className="text-xs text-stone-500">{macroText(totalOf(g, per1))}</p>}
                           <MealChecks state={state} name={titleOf(g)} busy={busy} onSet={(to) => setState(g, to)} />
+                          {open === (g[0].group_id ?? g[0].id) && (
+                            <MealDetail today={today} days={cookDays(g)} sources={sources} unitSystem={unitSystem} />
+                          )}
                         </li>
                       );
                     })}
@@ -213,7 +240,7 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
           </div>
 
           <Link href="/grocery" className={`${ui.card} block`}>
-            <h2 className="font-semibold">Grocery</h2>
+            <h2 className="flex items-baseline justify-between font-semibold">Grocery<span className="text-sm font-normal text-brand underline">Open list</span></h2>
             <p className="text-sm text-stone-600">
               {!grocery || grocery.total === 0 ? "Nothing to shop for yet." : grocery.left === 0 ? "All ticked off." : `${grocery.left} item${grocery.left === 1 ? "" : "s"} still needed for the next 7 days.`}
             </p>
@@ -227,13 +254,30 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
             <ul className="divide-y divide-stone-100">
               {weekDays.map((d) => {
                 const day = mine.filter((e) => e.plan_date === d);
-                const names = groupEntries(day.filter((e) => e.slot_id === dinner?.id && !e.skipped_at)).map(titleOf).join(", ");
                 return (
-                  <li key={d} className={`flex items-center gap-2 py-1 text-sm ${d === today ? "font-semibold" : ""}`}>
-                    <span className="w-10 shrink-0">{dayName(d)}</span>
-                    <span className="min-w-0 flex-1 truncate">{names || <span className="text-stone-400">No dinner</span>}</span>
-                    <span className="shrink-0 text-stone-500">{day.length ? `${Math.round(totalOf(day, per1).kcal)} kcal` : ""}</span>
-                    <span className="w-4 shrink-0 text-brand">{d <= today && dayConfirmed(day) ? "✓" : ""}</span>
+                  <li key={d} className="py-2 text-sm">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className={d === today ? "font-bold text-brand" : "font-semibold"}>{dayName(d)} {monthDay(d)}{d === today ? " · today" : ""}</span>
+                      <span className="shrink-0 text-stone-500">
+                        {day.length ? `${Math.round(totalOf(day, per1).kcal)} kcal` : ""}
+                        {d <= today && dayConfirmed(day) ? <span className="text-brand"> ✓</span> : null}
+                      </span>
+                    </div>
+                    {day.length === 0 && <p className="text-stone-400">Nothing planned</p>}
+                    {slots.map((slot) => {
+                      const groups = groupEntries(day.filter((e) => e.slot_id === slot.id));
+                      if (!groups.length) return null;
+                      return (
+                        <p key={slot.id}>
+                          <span className="text-stone-400">{slot.name}: </span>
+                          {groups.map((g, n) => (
+                            <span key={g[0].group_id ?? g[0].id} className={stateOf(g) === "skipped" ? "text-stone-400 line-through" : ""}>
+                              {n > 0 ? ", " : ""}{titleOf(g)}
+                            </span>
+                          ))}
+                        </p>
+                      );
+                    })}
                   </li>
                 );
               })}

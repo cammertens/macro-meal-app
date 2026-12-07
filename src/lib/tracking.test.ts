@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dayConfirmed, groupEntries, stateOf, stateUpdate, totalOf, type Tracked } from "./tracking.ts";
+import { cookList, dayConfirmed, groupEntries, stateOf, stateUpdate, totalOf, type Tracked } from "./tracking.ts";
 
 const entry = (over: Partial<Tracked>): Tracked => ({
   id: "1", group_id: null, recipe_id: "x", food_id: null, servings: 2, quantity_grams: null,
@@ -24,4 +24,13 @@ test("meal and day states", () => {
   assert.equal(dayConfirmed([eaten, open]), false);
   assert.equal(dayConfirmed([]), false);
   assert.deepEqual(stateUpdate("skipped", "now"), { eaten_at: null, skipped_at: "now" });
+});
+
+test("cooking amounts add everyone up and leave out skipped plates", () => {
+  const list = cookList([
+    entry({ servings: 1.5 }), entry({ servings: 1 }), entry({ servings: 4, skipped_at: "t" }),
+    entry({ recipe_id: null, food_id: "bun", servings: null, quantity_grams: 90 }),
+  ]);
+  assert.equal(list.recipes.get("x"), 2.5);
+  assert.equal(list.foods.get("bun"), 90);
 });
