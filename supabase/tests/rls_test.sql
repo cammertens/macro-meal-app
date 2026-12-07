@@ -47,6 +47,7 @@ set role authenticated;
 -- ---------- anonymous / no-household users see nothing ----------
 select t_as('00000000-0000-0000-0000-00000000000f');
 select t_assert((select count(*) from activity_presets) = 34, 'presets readable by any login (34 rows)');
+select t_assert((select count(met) from activity_presets) = 31 and (select count(compendium_code) from activity_presets) = 31, '31 presets carry a published MET and its code');
 select t_assert((select count(*) from households) = 0, 'no household -> sees no households');
 
 -- ---------- Cam creates household A ----------
@@ -250,8 +251,8 @@ select m.household_id, m.id, date '2027-01-04', p.id, 60 from members m, activit
 select t_assert((select kcal_burned from workouts) = 315.0, 'burn = 3.5 MET x 90 kg x 1 h');
 insert into workouts (household_id, member_id, performed_on, preset_id, minutes)
 select m.household_id, m.id, date '2027-01-04', p.id, 30 from members m, activity_presets p
- where m.display_name = 'Cam' and p.name = 'Running';
-select t_assert((select kcal_burned from workouts where minutes = 30) is null, 'no MET yet -> burn left empty, not guessed');
+ where m.display_name = 'Cam' and p.name = 'Pickleball';
+select t_assert((select kcal_burned from workouts where minutes = 30) is null, 'no published MET -> burn left empty, not guessed');
 select t_expect_error($$insert into workouts (household_id, member_id, preset_id, minutes, kcal_burned)
   select household_id, id, 1, 10, 9999 from members where display_name='Cam'$$, 'app cannot write kcal_burned');
 

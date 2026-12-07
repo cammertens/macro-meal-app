@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import MealChecks from "@/components/MealChecks";
 import MealDetail from "./MealDetail";
+import Workouts from "./Workouts";
 import GroceryList from "../grocery/GroceryList";
 import type { UnitSystem } from "@/lib/units";
 import { ui } from "@/lib/forms";
@@ -28,7 +29,7 @@ const COLUMNS =
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export default function Dashboard({ meals, sources, members, slots, weekStartDay, meId, unitSystem, householdId }: {
+export default function Dashboard({ meals, sources, members, slots, weekStartDay, meId, unitSystem, householdId, manageable }: {
   meals: SavedMeal[];
   sources: MealSource[];
   members: MealMember[];
@@ -37,12 +38,14 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   meId: string;
   unitSystem: UnitSystem;
   householdId: string;
+  manageable: string[]; // me and no-login profiles
 }) {
   const [today, setToday] = useState<string | null>(null);
   const [personId, setPersonId] = useState(meId);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [burned, setBurned] = useState<number | null>(null);
   const [planVersion, setPlanVersion] = useState(0);
+  const [workoutVersion, setWorkoutVersion] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,8 +80,11 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
     if (!today || !personId) return;
     setBurned(null);
     createClient().from("workouts").select("kcal_burned").eq("member_id", personId).eq("performed_on", today)
-      .then(({ data }) => setBurned(data?.length ? (data as Row[]).reduce((n, w) => n + Number(w.kcal_burned ?? 0), 0) : null));
-  }, [today, personId]);
+      .then(({ data }) => {
+        const known = ((data ?? []) as Row[]).filter((w) => w.kcal_burned != null);
+        setBurned(known.length ? known.reduce((n, w) => n + Number(w.kcal_burned), 0) : null);
+      });
+  }, [today, personId, workoutVersion]);
 
   const person = members.find((m) => m.id === personId) ?? members[0];
   if (!today || !start) return <p className="text-sm text-stone-500">Loading…</p>;
@@ -221,9 +227,13 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
             {bar("Carbs", total.carbs, t.carbs, " g")}
             <p className="text-xs text-stone-500">
               Counts everything planned today unless skipped. Confirmed so far: {Math.round(confirmed.kcal)} kcal.
-              {burned != null && ` Workouts: ${Math.round(burned)} kcal, so net ${Math.round(total.kcal - burned)} kcal.`}
+              {burned != null && ` Workouts: about ${Math.round(burned)} kcal, so net ${Math.round(total.kcal - burned)} kcal${t.kcal != null ? ` (${Math.abs(Math.round(t.kcal - total.kcal + burned))} ${t.kcal - total.kcal + burned >= 0 ? "under" : "over"} target)` : ""}.`}
             </p>
           </div>
+
+          <Workouts key={person.id} householdId={householdId} memberId={person.id} name={person.name}
+            canManage={manageable.includes(person.id)} today={today} from={start}
+            onChange={() => setWorkoutVersion((v) => v + 1)} />
 
           <div className={`${ui.card} space-y-1`}>
             <div className="flex items-baseline justify-between">
