@@ -14,6 +14,7 @@ import type { Tolerance } from "@/lib/solver";
 import MealChecks from "@/components/MealChecks";
 import { stateOf, stateUpdate, totalOf } from "@/lib/tracking";
 import AddPanel from "./AddPanel";
+import AiPlanner from "./AiPlanner";
 import BalancePanel, { type PersonBalance } from "./BalancePanel";
 import type { DailyItem, Entry, Slot } from "./types";
 
@@ -38,6 +39,7 @@ export default function WeekPlanner({
   const [daily, setDaily] = useState<DailyItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [balance, setBalance] = useState<PersonBalance[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -200,7 +202,18 @@ export default function WeekPlanner({
         </button>
       )}
 
-      {!adding && !loading && date >= today && dayEntries.length > 0 && !balance && (
+      {!adding && !loading && date >= today && !asking && (
+        <button type="button" className={`${ui.ghost} w-full`} onClick={() => { setAsking(true); setMsg(null); setBalance(null); }}>
+          Ask AI to plan from {dayName(date, "long")}
+        </button>
+      )}
+      {asking && !adding && date >= today && (
+        <AiPlanner key={date} start={date} meals={meals} sources={sources} members={members} slots={slots} entries={entries}
+          onClose={() => setAsking(false)}
+          onDone={async (m) => { setAsking(false); setMsg(m); await load(); }} />
+      )}
+
+      {!adding && !asking && !loading && date >= today && dayEntries.length > 0 && !balance && (
         <button type="button" className={`${ui.ghost} w-full`} disabled={busy} onClick={suggestBalance}>
           Balance {dayName(date, "long")}
         </button>
