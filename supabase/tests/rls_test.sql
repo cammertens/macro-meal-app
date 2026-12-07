@@ -99,15 +99,38 @@ select t_expect_error($$insert into members (household_id, display_name) select 
 delete from members where display_name like 'P%';
 select t_assert((select count(*) from members) = 3, 'profile-only members deletable');
 
--- ---------- Target history: wife edits Cam's targets ----------
-select t_as('00000000-0000-0000-0000-00000000000b');
+-- ---------- Targets: only you change yours; household can see them ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
 update members set target_kcal = 2200, target_protein_g = 180 where display_name = 'Cam';
 update members set target_kcal = 2100 where display_name = 'Cam';
-select t_assert((select count(*) from target_history where field = 'target_kcal') = 2, 'two kcal changes logged');
-select t_assert((select old_value from target_history where field = 'target_kcal' order by id desc limit 1) = '2200', 'previous value kept');
-select t_assert((select changed_by from target_history order by id desc limit 1) = '00000000-0000-0000-0000-00000000000b', 'changer recorded');
+select t_as('00000000-0000-0000-0000-00000000000b');
+update members set target_kcal = 1 where display_name = 'Cam';
+select t_assert((select target_kcal from members where display_name = 'Cam') = 2100, 'wife cannot change Cam''s targets, but can see them');
+update members set target_kcal = 1800 where display_name = 'Wife';
+update members set target_kcal = 1500 where display_name = 'Kid';
+select t_assert((select target_kcal from members where display_name = 'Kid') = 1500, 'no-login profile managed by household');
+select t_as('00000000-0000-0000-0000-00000000000a');
+update members set display_name = 'Hacked' where display_name = 'Wife';
+select t_assert((select count(*) from members where display_name = 'Wife') = 1, 'Cam cannot rename wife');
+select t_assert((select count(*) from target_history where field = 'target_kcal') = 4, 'kcal changes logged (Cam x2, Wife, Kid)');
+select t_assert((select old_value from target_history where field = 'target_kcal' and member_id = (select id from members where display_name='Cam') order by id desc limit 1) = '2200', 'previous value kept');
+select t_assert((select changed_by from target_history where member_id = (select id from members where display_name='Kid')) = '00000000-0000-0000-0000-00000000000b', 'changer recorded');
 select t_expect_error($$insert into target_history (household_id, member_id, field) select household_id, id, 'x' from members limit 1$$, 'history is read-only');
 select t_expect_error($$delete from target_history$$, 'history cannot be deleted');
+
+-- ---------- Body stats are private ----------
+update member_private set height_cm = 183, formula_sex = 'male', birth_date = '1990-01-01'
+ where member_id = (select id from members where display_name = 'Cam');
+select t_assert((select count(*) from member_private) = 2, 'Cam sees his own + Kid stats only');
+select t_assert((select height_cm from member_private where member_id = (select id from members where display_name='Cam')) = 183, 'Cam edits own stats');
+select t_expect_error($$select formula_sex from members$$, 'body stats no longer on members');
+select t_expect_error($$update member_private set bmr_method = 'katch_mcardle' where member_id = (select id from members where display_name='Cam')$$, 'Katch-McArdle still needs body fat');
+select t_expect_error($$insert into member_private (member_id, household_id) select id, household_id from members where display_name='Wife'$$, 'cannot create private rows directly');
+select t_as('00000000-0000-0000-0000-00000000000b');
+select t_assert((select count(*) from member_private where member_id = (select id from members where display_name='Cam')) = 0, 'wife cannot see Cam''s body stats');
+update member_private set height_cm = 100 where member_id = (select id from members where display_name = 'Cam');
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select height_cm from member_private where member_id = (select id from members where display_name='Cam')) = 183, 'wife cannot change Cam''s body stats');
 
 -- ---------- Foods, recipe, nutrition view ----------
 insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, aisle, package_grams, package_label)
@@ -120,7 +143,7 @@ select t_expect_error($$insert into foods (household_id, name, brand, source, kc
   select v::uuid, 'flamin hot cheetos', 'CHEETOS', 'manual', 1,1,1,1 from t_vars where k = 'hA'$$, 'duplicate food name blocked (case-insensitive)');
 select t_expect_error($$insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g)
   select v::uuid, 'Impossible', 'manual', 100, 60, 30, 30 from t_vars where k = 'hA'$$, 'macros over 100 g per 100 g blocked');
-select t_assert((select created_by from foods where name = 'Pasta, dry') = '00000000-0000-0000-0000-00000000000b', 'created_by filled from login');
+select t_assert((select created_by from foods where name = 'Pasta, dry') = '00000000-0000-0000-0000-00000000000a', 'created_by filled from login');
 
 insert into food_portions (household_id, food_id, label, grams, source, is_default)
 select household_id, id, '1 bag', 28.35, 'manual', true from foods where name = 'Flamin Hot Cheetos';
@@ -217,6 +240,13 @@ select m.household_id, m.id, date '2027-01-04', p.id, 30 from members m, activit
 select t_assert((select kcal_burned from workouts where minutes = 30) is null, 'no MET yet -> burn left empty, not guessed');
 select t_expect_error($$insert into workouts (household_id, member_id, preset_id, minutes, kcal_burned)
   select household_id, id, 1, 10, 9999 from members where display_name='Cam'$$, 'app cannot write kcal_burned');
+
+select t_as('00000000-0000-0000-0000-00000000000b');
+select t_assert((select count(*) from weight_logs) = 0 and (select count(*) from workouts) = 0, 'wife cannot see Cam''s weight or workouts');
+select t_expect_error($$insert into weight_logs (household_id, member_id, weight_kg) select household_id, id, 50 from members where display_name='Cam'$$, 'wife cannot log Cam''s weight');
+select t_expect_error($$insert into workouts (household_id, member_id, preset_id, minutes) select household_id, id, 1, 10 from members where display_name='Cam'$$, 'wife cannot log Cam''s workout');
+insert into weight_logs (household_id, member_id, weight_kg) select household_id, id, 30 from members where display_name = 'Kid';
+select t_assert((select count(*) from weight_logs) = 1, 'wife can log the kid profile weight');
 
 -- ---------- Eve still sees only her own data ----------
 select t_as('00000000-0000-0000-0000-00000000000e');

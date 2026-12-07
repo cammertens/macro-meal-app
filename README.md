@@ -21,7 +21,7 @@ You need: [Node.js 22 LTS](https://nodejs.org), [VS Code](https://code.visualstu
 
 ### 1. Supabase (database + logins)
 1. Create a free project at supabase.com. Pick a region near you (West US).
-2. **SQL Editor → New query**: paste all of `supabase/migrations/20261207000000_init.sql`, run it. It should finish with no errors.
+2. **SQL Editor → New query**: run each file in `supabase/migrations/` in name order. Each should finish with no errors.
 3. **Authentication → URL Configuration**:
    - Site URL: `http://localhost:3000` for now (change to your Vercel URL in step 4).
    - Redirect URLs: add `http://localhost:3000/auth/callback`.
@@ -57,6 +57,6 @@ On any machine with Postgres 15+:
 ```bash
 createdb macro_test
 psql -d macro_test -v ON_ERROR_STOP=1 -f supabase/tests/local_supabase_stub.sql
-psql -d macro_test -v ON_ERROR_STOP=1 -f supabase/migrations/20261207000000_init.sql
+for f in supabase/migrations/*.sql; do psql -d macro_test -v ON_ERROR_STOP=1 -f "$f"; done
 psql -d macro_test -v ON_ERROR_STOP=1 -f supabase/tests/rls_test.sql   # ends with ALL PASSED
 ```
