@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { createClient, getCurrentMember } from "@/lib/supabase/server";
+import { targetRows } from "@/lib/targets";
 import ProfileEditor, { type HistoryRow, type WeightRow } from "./ProfileEditor";
 
 // Your own profile, or a no-login profile (e.g. a kid) that anyone in the
-// household can manage. Other people's body stats are private: the database
-// won't return them, so we don't open an empty form for them.
+// household can manage. For someone else's login you see their daily targets,
+// read-only. Their body stats and weight are private: the database won't return
+// them, and this page doesn't ask for them.
 export default async function ProfilePage({ params }: { params: Promise<{ memberId: string }> }) {
   const { memberId } = await params;
   const supabase = await createClient();
@@ -27,8 +29,20 @@ export default async function ProfilePage({ params }: { params: Promise<{ member
       <section className="space-y-4">
         <BackLink />
         <h1 className="text-2xl font-bold">{member.display_name}</h1>
-        <p className="rounded-xl bg-white p-4 text-sm text-stone-600 shadow-sm">
-          Body stats and weight are private to each person. Only {member.display_name} can see and change them.
+        <div className="rounded-xl bg-white p-4 shadow-sm">
+          <h2 className="font-semibold">Daily targets</h2>
+          {member.goal_label && <p className="text-sm text-stone-500">Goal: {member.goal_label}</p>}
+          <dl className="mt-2 divide-y divide-stone-100">
+            {targetRows(member).map((r) => (
+              <div key={r.label} className="flex justify-between py-2">
+                <dt>{r.label}</dt>
+                <dd className="font-semibold">{r.value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <p className="text-sm text-stone-500">
+          Only {member.display_name} can change these. Body stats and weight are private.
         </p>
       </section>
     );
