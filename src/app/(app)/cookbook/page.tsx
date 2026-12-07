@@ -62,7 +62,15 @@ async function Recipes() {
       },
     };
   });
-  return <RecipeList recipes={items} memberId={member?.id ?? null} householdId={member?.household_id ?? null} />;
+  return (
+    <div className="space-y-3">
+      {/* One-time import of the saved-meals sheet; remove with /cookbook/import. */}
+      <Link href="/cookbook/import" className="block rounded-lg bg-brand-soft px-3 py-2 text-sm font-semibold text-brand">
+        Import my saved meals from the sheet ›
+      </Link>
+      <RecipeList recipes={items} memberId={member?.id ?? null} householdId={member?.household_id ?? null} />
+    </div>
+  );
 }
 
 async function Foods() {

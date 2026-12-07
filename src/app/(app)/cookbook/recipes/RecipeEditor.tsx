@@ -60,6 +60,7 @@ interface Draft {
   sourceUrl: string;
   steps: string[];
   rows: Row[];
+  source?: "import"; // filled in from the saved-meals sheet
 }
 
 const TAG_SUGGESTIONS = ["breakfast", "lunch", "dinner", "snack", "side", "dessert", "meal prep"];
@@ -286,7 +287,7 @@ export default function RecipeEditor({
 
       {restored && (
         <div className="flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          <span>Picked up your unsaved changes.</span>
+          <span>{d.source === "import" ? "Filled in from your sheet. Check lines marked \u201ccheck\u201d and fill blank amounts." : "Picked up your unsaved changes."}</span>
           <button type="button" className="font-semibold underline" onClick={discardDraft}>Start over</button>
         </div>
       )}

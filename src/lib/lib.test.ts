@@ -14,6 +14,8 @@ import { parseUsdaFood, parseUsdaSearch, tidyName, nutrientMap, aisleFromCategor
 import { servingToPer100, macrosFor, UNKNOWN_ITEM_GRAMS } from "./foods.ts";
 import { packageOptions, defaultPackage, packageText } from "./packages.ts";
 import { solvePortions, checkDay } from "./solver.ts";
+import { buildDraft } from "./importDraft.ts";
+import { SEED_FOODS, SEED_RECIPES } from "../data/savedMeals.ts";
 import { unitOptions, findUnit, ingredientGrams, amountText, ingredientLine, parseTags, recipeMacros, recipeProblems,
   suggestProteins, filterRecipes, titleCase, type RecipeListItem } from "./recipes.ts";
 
@@ -328,7 +330,7 @@ test("recipe units: servings, mass, and volume only through the food's own cup",
   const noVolume = unitOptions([{ label: "1 medium", grams: 110 }]);
   assert.deepEqual(noVolume.map((o) => o.key), ["p:1 medium", "oz", "lb", "g"]);
   const flour = unitOptions([{ label: "1 cup", grams: 125 }]);
-  assert.deepEqual(flour.map((o) => o.key), ["p:1 cup", "oz", "lb", "g", "cup", "tbsp", "tsp"]);
+  assert.deepEqual(flour.map((o) => o.key), ["p:1 cup", "oz", "lb", "g", "cup", "tbsp", "tsp", "ml"]);
   near(ingredientGrams(2, findUnit(flour, "cup")!), 250);
   near(ingredientGrams(1, findUnit(flour, "tbsp")!), 125 / 16, 0.01);
   near(ingredientGrams(12, findUnit(flour, "oz")!), 340.19);
@@ -414,4 +416,48 @@ test("recipe list filter + sort", () => {
   assert.deepEqual(filterRecipes(items, { ...f, cuisine: "greek" }).map((r) => r.id), ["b"]);
   assert.deepEqual(filterRecipes(items, { ...f, favoritesOnly: true }).map((r) => r.id), ["b"]);
   assert.deepEqual(filterRecipes(items, { ...f, q: "dinner" }).map((r) => r.id), ["b"]);
+});
+
+test("import draft: units only where the food really has them", () => {
+  let n = 0;
+  const id = () => `r${++n}`;
+  const portions = new Map([
+    ["f-egg", [{ label: "1 large", grams: 33 }]],
+    ["f-flour", [{ label: "1 cup", grams: 125 }]],
+    ["f-chicken", []],
+  ]);
+  const seed = {
+    title: "Test", servings: 2, cuisine: "middle eastern", tags: ["dinner"], url: "https://x.test",
+    ings: [
+      { f: "egg-white", amt: 3, unit: "each" as const, each: "large", text: "Egg whites, 3" },
+      { f: "flour", amt: 2, unit: "tbsp" as const, text: "2 tbsp flour" },
+      { f: "chicken", amt: 1, unit: "cup" as const, text: "1 cup chicken" },
+      { f: "chicken", amt: 4, unit: "oz" as const, text: "Chicken, 4 oz", check: "raw weight" },
+      { f: "chicken", amt: null, unit: "each" as const, each: "breast", text: "chicken" },
+      { f: "salt", amt: 1, unit: "tsp" as const, text: "1 tsp salt" },
+    ],
+  };
+  const r = buildDraft(seed, { "egg-white": "f-egg", flour: "f-flour", chicken: "f-chicken" }, portions, id);
+  assert.deepEqual(r.missingFoods, ["salt"]);
+  assert.equal(r.needsAmount, 2);
+  assert.deepEqual(r.draft.rows.map((x) => [x.amount, x.unitKey]), [["3", "p:1 large"], ["2", "tbsp"], ["", "g"], ["4", "oz"], ["", "g"]]);
+  assert.match(r.draft.rows[2].originalText!, /no cup measure/);
+  assert.match(r.draft.rows[3].originalText!, /check: raw weight/);
+  assert.equal(r.draft.cuisine, "Middle Eastern");
+  assert.equal(r.draft.servings, "2");
+});
+
+test("saved meals data: every ingredient points at a known food, titles unique", () => {
+  const titles = new Set<string>();
+  for (const r of SEED_RECIPES) {
+    assert.ok(!titles.has(r.title), `duplicate title ${r.title}`);
+    titles.add(r.title);
+    assert.ok(r.servings > 0 && r.title.length <= 120, r.title);
+    for (const i of r.ings) {
+      assert.ok(SEED_FOODS[i.f], `${r.title}: unknown food ${i.f}`);
+      assert.ok(i.unit !== "each" || i.each, `${r.title}: each without hint (${i.text})`);
+      assert.ok(i.amt === null || i.amt > 0, `${r.title}: bad amount (${i.text})`);
+    }
+  }
+  for (const f of Object.values(SEED_FOODS)) assert.ok(f.name.length <= 120 && f.q.length <= 100);
 });

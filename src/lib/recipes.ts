@@ -21,11 +21,11 @@ const MASS_OPTIONS: UnitOption[] = [
   { key: "g", label: "g", gramsPer: 1, kind: "mass" },
 ];
 
-const VOLUME_UNITS = ["cup", "tbsp", "tsp"] as const;
+const VOLUME_UNITS = ["cup", "tbsp", "tsp", "ml"] as const;
 
 /**
  * Units offered for one food: its saved servings first (e.g. "1 cup",
- * "1 medium"), then oz / lb / g, then cup / tbsp / tsp only if one of its
+ * "1 medium"), then oz / lb / g, then cup / tbsp / tsp / ml only if one of its
  * servings is a volume we can convert through.
  */
 export function unitOptions(portions: Portion[]): UnitOption[] {
