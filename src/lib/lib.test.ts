@@ -1,4 +1,4 @@
-import { rankCandidates, coreWords, pieceLabel, canMeasure } from "./autoMatch.ts";
+import { isPlainWater, rankCandidates, coreWords, pieceLabel, canMeasure } from "./autoMatch.ts";
 // Run: npm test   (uses Node's built-in test runner; no extra packages)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -652,4 +652,17 @@ test("a plain count never lands on a cup or ounce serving", () => {
   assert.equal(pieceLabel(["1 cup", "1 oz"]), null);
   assert.equal(canMeasure({ unit: "each", each: "." }, { portions: [{ label: "1 cup", grams: 128 }] }), false);
   assert.equal(canMeasure({ unit: "cup" }, { portions: [{ label: "1 cup", grams: 200 }] }), true);
+});
+
+test("auto-match: water is skipped, and a shared word is not the same food", () => {
+  for (const w of ["water", "water for boiling pasta", "hot water", "cold water, to cover"]) assert.equal(isPlainWater(w), true, w);
+  for (const w of ["coconut water", "watermelon", "tuna in water"]) assert.equal(isPlainWater(w), false, w);
+  const pick = (q: string, names: string[]) => rankCandidates(q, names.map((name) => ({ name })))[0]?.name ?? null;
+  assert.equal(pick("water", ["Cilegine Fresh Mozzarella Cup Packed In Water Cheese"]), null);
+  assert.equal(pick("mozzarella cheese", ["Cheese, cheddar", "Cheese, mozzarella, whole milk"]), "Cheese, mozzarella, whole milk");
+  assert.equal(pick("mozzarella", ["Cheese, cheddar"]), null);
+  assert.equal(pick("rice", ["Rice vinegar"]), null);
+  assert.equal(pick("chicken", ["Chicken broth"]), null);
+  assert.equal(pick("butter", ["Peanut butter"]), null);
+  assert.equal(pick("rice vinegar", ["Rice Vinegar"]), "Rice Vinegar");
 });

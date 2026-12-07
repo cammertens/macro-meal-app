@@ -56,7 +56,17 @@ const OTHER_FORM = [
   "juice", "flour", "powder", "oil", "seed", "leave", "snack", "cracker", "cereal", "candy", "drink", "beverage",
   "dressing", "spread", "pudding", "cake", "cookie", "pie", "noodle", "chip", "paste", "syrup", "salad", "sandwich",
   "restaurant", "glutinous",
+  // A different food that shares a word: rice / rice vinegar, chicken /
+  // chicken broth, butter / peanut butter.
+  "vinegar", "broth", "stock", "bouillon", "wine", "extract", "seasoning", "cream", "peanut", "almond", "coconut",
 ].map(singular);
+
+/** Plain water (cooking, boiling, pasta water) is never a food to match. */
+export function isPlainWater(name: string): boolean {
+  const first = name.toLowerCase().split(/,| for | to /)[0];
+  const words = allWords(first).filter((w) => !["hot", "warm", "cold", "boiling", "ice", "iced", "tap", "pasta", "cooking", "reserved", "filtered", "lukewarm"].includes(w) && !DESCRIPTORS.has(w));
+  return words.length === 1 && words[0] === "water";
+}
 
 export interface Candidate {
   name: string;
@@ -67,7 +77,11 @@ export interface Candidate {
 export function scoreCandidate(ingredient: string, c: Candidate): number | null {
   const want = coreWords(ingredient);
   if (!want.length) return null;
-  const have = allWords(`${c.name} ${c.brand ?? ""}`);
+  // What a product is packed or served in isn't what it is ("mozzarella
+  // packed in water", "tuna in olive oil"), unless the recipe asks for it.
+  const packed = /\b(packed in|in|with)\b/i;
+  const product = packed.test(ingredient) ? c.name : c.name.replace(/\b(packed in|in) .*$/i, "");
+  const have = allWords(`${product} ${c.brand ?? ""}`);
   const haveSet = new Set(have);
   const joined = have.join("");
   // Every word that names the food has to be there.
@@ -78,7 +92,7 @@ export function scoreCandidate(ingredient: string, c: Candidate): number | null 
   if (OTHER_FORM.some((w) => haveSet.has(w) && !said.has(w))) return null;
   // USDA names lead with the food ("Rice, white, ..."); a match only further
   // in ("Crackers, ..., rice") is usually something else.
-  const head = allWords(c.name.split(",")[0]);
+  const head = allWords(product.split(",")[0]);
   if (!head.some((w) => said.has(w) || w === "spice" || w === "vegetable" || w === "sugar")) return null;
   let score = 100 - have.length;
   if (haveSet.has("raw") || haveSet.has("uncooked")) score += 10;

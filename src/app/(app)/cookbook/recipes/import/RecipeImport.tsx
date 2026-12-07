@@ -10,7 +10,7 @@ import {
   type ImportedRecipe, type ParsedLine,
 } from "@/lib/recipeImport";
 import FoodMatcher, { type MyFood } from "../../FoodMatcher";
-import { canMeasure, rankCandidates } from "@/lib/autoMatch";
+import { canMeasure, isPlainWater, rankCandidates } from "@/lib/autoMatch";
 import { defaultPackage } from "@/lib/packages";
 import type { ParsedUsdaFood } from "@/lib/usda";
 import { saveNewFood } from "../../foods/saveFood";
@@ -96,6 +96,10 @@ export default function RecipeImport({
   useEffect(() => {
     if (!loaded || !st || nextLine < 0 || matching.current || matchError) return;
     const line = st.lines[nextLine];
+    if (isPlainWater(line.name)) {
+      setLine(nextLine, { skip: true }); // a review saved before water was skipped
+      return;
+    }
     matching.current = true;
     (async () => {
       let patch: Partial<Line> = { tried: true };
@@ -136,7 +140,7 @@ export default function RecipeImport({
       lines: r.ingredients.slice(0, 100).map((t) => {
         const p = parseIngredientLine(t);
         // Lines with no amount that just season ("salt to taste") start skipped.
-        const skip = p.amount == null && /\b(to taste|as needed|for garnish|optional)\b|^water\b/i.test(p.text);
+        const skip = isPlainWater(p.name) || (p.amount == null && /\b(to taste|as needed|for garnish|optional)\b/i.test(p.text));
         return { ...p, foodId: null, skip };
       }),
       addingFor: null,
