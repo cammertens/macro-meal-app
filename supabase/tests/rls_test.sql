@@ -419,6 +419,19 @@ select t_assert((select count(*) from meal_plan_entries where plan_date between 
 delete from saved_meals where id = pg_temp.v('meal');
 select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-02') = 4, 'deleting a meal keeps what was planned');
 
+-- ---------- extra grocery items ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into grocery_extras (household_id, name) select private.my_household_id(), 'Paper towels';
+update grocery_extras set bought = true;
+select t_assert((select bought from grocery_extras where name = 'Paper towels'), 'member adds and ticks an extra item');
+select t_expect_error($$insert into grocery_extras (household_id, name) select private.my_household_id(), '   '$$, 'blank item refused');
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_assert((select count(*) from grocery_extras) = 0, 'another household sees no extras');
+select t_expect_error($$insert into grocery_extras (household_id, name) select v::uuid, 'x' from t_vars where k = 'hA'$$, 'cannot add to another household');
+delete from grocery_extras;
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select count(*) from grocery_extras) = 1, 'outsider cannot delete extras');
+
 -- ---------- change what to buy for a trip ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 insert into grocery_checks (household_id, list_start, food_id, buy_text, needed)

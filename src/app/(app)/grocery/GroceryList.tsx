@@ -8,6 +8,7 @@ import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay } from "@/lib/plan";
 import { formatQuantity, type Measure, type UnitSystem } from "@/lib/units";
 import { itemPortion } from "@/lib/packages";
+import Extras, { type Extra } from "./Extras";
 import ItemEditor, { type FoodForEdit } from "./ItemEditor";
 import { buyText, defaultFrom, itemState, listKey, type ItemState, type SoldAs, type Trip } from "@/lib/grocery";
 
@@ -33,6 +34,7 @@ export default function GroceryList({ householdId, unitSystem, refreshKey = 0 }:
   refreshKey?: number;
 }) {
   const [editing, setEditing] = useState<string | null>(null);
+  const [extras, setExtras] = useState<Extra[]>([]);
   const [today, setToday] = useState<string | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [from, setFrom] = useState<string | null>(null);
@@ -55,6 +57,19 @@ export default function GroceryList({ householdId, unitSystem, refreshKey = 0 }:
     setToday(now);
     loadTrip(now);
   }, [loadTrip]);
+
+  const loadExtras = useCallback(async () => {
+    const { data, error } = await createClient().from("grocery_extras").select("id, name, bought").order("created_at");
+    if (error) setError(error.message);
+    else setExtras((data ?? []) as Extra[]);
+  }, []);
+
+  useEffect(() => {
+    loadExtras();
+    const onShow = () => document.visibilityState === "visible" && loadExtras();
+    document.addEventListener("visibilitychange", onShow);
+    return () => document.removeEventListener("visibilitychange", onShow);
+  }, [loadExtras]);
 
   const through = from ? addDays(from, days - 1) : null;
   const key = listKey(trip);
@@ -156,7 +171,10 @@ export default function GroceryList({ householdId, unitSystem, refreshKey = 0 }:
   async function doneShopping() {
     if (!from || !through || !today) return;
     const left = (items ?? []).filter((i) => i.state === "buy" || i.state === "more").length;
-    const warning = left ? `${left} item${left === 1 ? " is" : "s are"} still unticked. ` : "";
+    const waiting = extras.filter((x) => !x.bought).length;
+    const warning =
+      (left ? `${left} item${left === 1 ? " is" : "s are"} still unticked. ` : "") +
+      (waiting ? `${waiting} other item${waiting === 1 ? "" : "s"} will stay on the list. ` : "");
     if (!confirm(`${warning}Finish shopping for ${monthDay(from)} to ${monthDay(through)}? This list clears.`)) return;
     setBusy(true);
     const supabase = createClient();
@@ -164,7 +182,11 @@ export default function GroceryList({ householdId, unitSystem, refreshKey = 0 }:
     if (error) setError(error.message);
     else {
       const cleared = await supabase.from("grocery_checks").delete().eq("list_start", key);
-      if (cleared.error) setError(cleared.error.message);
+      // Extras you got are done; the rest wait for next time.
+      const got = await supabase.from("grocery_extras").delete().eq("bought", true);
+      const failed = cleared.error ?? got.error;
+      if (failed) setError(failed.message);
+      await loadExtras();
       setItems(null);
       await loadTrip(today);
     }
@@ -292,8 +314,13 @@ export default function GroceryList({ householdId, unitSystem, refreshKey = 0 }:
               )}
             </div>
           )}
-          <button type="button" className={`${ui.button} w-full`} disabled={busy} onClick={doneShopping}>Done shopping</button>
         </>
+      )}
+
+      <Extras householdId={householdId} extras={extras} onChange={loadExtras} />
+
+      {items && items.length > 0 && (
+        <button type="button" className={`${ui.button} w-full`} disabled={busy} onClick={doneShopping}>Done shopping</button>
       )}
 
       {trip && (
