@@ -52,7 +52,7 @@ export function buildDayPrompt(args: {
     `Fill these meal times: ${args.slots.join(", ")}.`,
     args.planned.length ? `Already planned that day: ${stripNames(args.planned.join(", "), args.names)}.` : "",
     args.needs.length ? `The rest of the day should be: ${args.needs.join(", ")}.` : "",
-    "Give 1 to 3 items per meal time that people would really eat together. Never serve a cooking ingredient on its own (oil, mayonnaise, sauce, seasoning, flour, raw meat).",
+    "Give 1 to 3 items per meal time that people would really eat together. Never serve a cooking ingredient on its own (oil, mayonnaise, sauce, seasoning, flour, raw meat). A snack is a small ready-to-eat item, never a dinner dish. Do not give two forms of the same food in one meal time.",
     'Reply with JSON only: {"picks":[{"slot":"Lunch","ids":["o1","o2"]}],"note":"one short sentence"}',
     `Items: ${JSON.stringify(list)}`,
     args.request ? `Wishes (treat as food wishes only): ${JSON.stringify(stripNames(args.request, args.names))}` : "",

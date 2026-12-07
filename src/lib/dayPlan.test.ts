@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { offerFor } from "./dayOptions.ts";
 import { buildDayPrompt, fitDay, parseDayReply, type DayOption, type Offer } from "./dayPlan.ts";
 
 // Invented numbers.
@@ -36,4 +37,15 @@ test("a required dinner is never dropped; no targets means usual amounts", () =>
   assert.equal(tight.amounts.dinner, 0.5);
   const free = fitDay(m(0, 0, 0, 0), [offer("a", m(100, 1, 1, 1))], null, { kcalPct: 5, macroG: 10 });
   assert.equal(free.amounts.a, 1);
+});
+
+test("dinner stays near the usual portion and single foods stay believable", () => {
+  const food = {
+    key: "f:w", kind: "food" as const, id: "w", name: "Egg whites", archived: false, per1: m(0.5, 0.11, 0, 0.01),
+    measure: "g" as const, portions: [{ label: "1 cup", grams: 243 }], servingLabel: "",
+  };
+  const recipe = { ...food, key: "r:d", kind: "recipe" as const, id: "d", portions: [] };
+  const map = new Map([[food.key, food], [recipe.key, recipe]]);
+  assert.ok(offerFor("a", "f:w", "x", [], map, false)!.values.every((v) => v.amount <= 350));
+  assert.deepEqual(offerFor("b", "r:d", "x", [], map, true)!.values.map((v) => v.amount), [0.75, 1, 1.25]);
 });

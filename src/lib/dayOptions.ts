@@ -6,6 +6,9 @@ import type { Macros } from "./solver.ts";
 import type { MealSource, SavedMeal } from "../app/(app)/cookbook/meals/types";
 
 const scale = (m: Macros, f: number): Macros => ({ kcal: m.kcal * f, protein: m.protein * f, fat: m.fat * f, carbs: m.carbs * f });
+/** Limits that keep a plate believable. */
+const MAX_FOOD = 350; // g / ml of one food in one meal, unless one serving is bigger
+const DINNER_REACH = 0.25; // dinner stays this close to the usual portion
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 const partsOf = (meal: SavedMeal, byKey: Map<string, MealSource>) =>
@@ -43,17 +46,20 @@ export function offerFor(
     const countBase = meal.parts.find((p) => p.isCount)?.displayAmount ?? null;
     const all = portionChoices(countBase).map((c) => c.multiplier);
     const usual = all.reduce((a, b) => (Math.abs(b - (meal.portions[memberId] ?? 1)) < Math.abs(a - (meal.portions[memberId] ?? 1)) ? b : a));
-    const near = all.filter((v) => Math.abs(v - usual) <= 0.5 + 1e-6);
+    const reach = required ? DINNER_REACH : 0.5;
+    const near = all.filter((v) => Math.abs(v - usual) <= reach + 1e-6);
     return { id, usual, required, values: near.map((v) => ({ amount: v, macros: plateMacros(parts, v) })) };
   }
   const source = sources.get(key);
   if (!source) return null;
   if (source.kind === "recipe") {
-    return { id, usual: 1, required, values: [0.5, 1, 1.5, 2].map((v) => ({ amount: v, macros: scale(source.per1, v) })) };
+    return { id, usual: 1, required, values: (required ? [0.75, 1, 1.25] : [0.5, 1, 1.5, 2]).map((v) => ({ amount: v, macros: scale(source.per1, v) })) };
   }
   const base = usualGrams(source);
   const label = source.portions[0]?.label ?? "";
   const counted = /^1 /.test(label) && !/\b(cups?|tbsp|tsp|ml|oz|g|lb|fl|serving)\b/i.test(label);
-  const values = (counted ? [1, 2, 3] : [0.5, 1, 1.5, 2, 3]).map((r) => round2(base * r)).filter((v) => v <= 10000);
+  const values = (counted ? [1, 2, 3] : [0.5, 1, 1.5, 2])
+    .map((r) => round2(base * r))
+    .filter((v) => v <= Math.max(MAX_FOOD, round2(base)) && v <= 10000);
   return { id, usual: round2(base), required, values: values.map((v) => ({ amount: v, macros: scale(source.per1, v) })) };
 }
