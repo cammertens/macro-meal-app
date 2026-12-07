@@ -107,11 +107,16 @@ export function workoutKcal(met: number, weightKg: number, minutes: number): num
 
 // ---------- target presets ----------
 // A preset only FILLS the target fields; the person reviews and saves. Sources
-// (see macro-calculators.md): loss 0.5–1% body weight/week, capped at 2 lb/week
+// (see macro-calculators.md): loss = 10/20/25% below TDEE (a coaching
+// convention, chosen because the app uses a LOW-activity TDEE and counts
+// workouts separately, so body-weight-% rates overshoot), capped at 2 lb/week
 // (Academy of Nutrition and Dietetics: 1–2 lb/week); gain +10–20% over TDEE
 // (Iraki et al. 2019); protein 1.4–2.0 g/kg (ISSN 2017), 2.3 g/kg lean mass in a
 // deficit (low end of ISSN 2017 body-composition stand); fat within the
-// 20–35% AMDR. 3,500 kcal per lb is a rough rule of thumb, so presets are
+// 20–35% AMDR. Calorie floor: the long-cited 1,200 (women) / 1,500 (men) kcal
+// minimum for dieting without medical supervision (Harvard Health). NOT BMR:
+// at a low activity level TDEE is only ~20% above BMR, so any real deficit
+// lands below BMR, which is normal. 3,500 kcal per lb is a rough rule of thumb, so presets are
 // estimates like everything else here.
 
 export type TargetPreset = "lose_slow" | "lose_standard" | "lose_fast" | "maintain" | "gain_lean" | "gain_faster";
@@ -125,17 +130,22 @@ export const PRESET_LABELS: Record<TargetPreset, string> = {
   gain_faster: "Gain: faster",
 };
 
-const LOSS_PCT_PER_WEEK: Partial<Record<TargetPreset, number>> = { lose_slow: 0.005, lose_standard: 0.0075, lose_fast: 0.01 };
+const LOSS_DEFICIT: Partial<Record<TargetPreset, number>> = { lose_slow: 0.1, lose_standard: 0.2, lose_fast: 0.25 };
 const GAIN_SURPLUS: Partial<Record<TargetPreset, number>> = { gain_lean: 0.1, gain_faster: 0.2 };
 export const MAX_LOSS_LB_PER_WEEK = 2;
 export const KCAL_PER_LB = 3500;
-const KG_PER_LB = 0.45359237;
+
+/** Lowest calories a preset will suggest, by the formula sex (1,200 if unknown). */
+export function minimumKcal(sex: FormulaSex | null | undefined): number {
+  return sex === "male" ? 1500 : 1200;
+}
 
 export interface PresetInput {
   bmr: number;
   tdee: number;
   weightKg: number;
   bodyFatPct?: number | null;
+  sex?: FormulaSex | null;
 }
 
 export interface PresetResult {
@@ -149,28 +159,35 @@ export interface PresetResult {
 }
 
 export function presetTargets(preset: TargetPreset, input: PresetInput): PresetResult {
-  const { bmr, tdee: maint, weightKg, bodyFatPct } = input;
+  const { bmr, tdee: maint, weightKg, bodyFatPct, sex } = input;
   const notes: string[] = [];
-  const losing = preset in LOSS_PCT_PER_WEEK;
+  const losing = preset in LOSS_DEFICIT;
 
   let kcal = maint;
   if (losing) {
-    let lbPerWeek = (weightKg * LOSS_PCT_PER_WEEK[preset]!) / KG_PER_LB;
-    if (lbPerWeek > MAX_LOSS_LB_PER_WEEK) {
-      lbPerWeek = MAX_LOSS_LB_PER_WEEK;
+    let deficit = maint * LOSS_DEFICIT[preset]!;
+    const maxDeficit = (MAX_LOSS_LB_PER_WEEK * KCAL_PER_LB) / 7;
+    if (deficit > maxDeficit) {
+      deficit = maxDeficit;
       notes.push(`Capped at ${MAX_LOSS_LB_PER_WEEK} lb a week, the usual upper limit for safe loss.`);
     }
-    kcal = maint - (lbPerWeek * KCAL_PER_LB) / 7;
-    notes.push(`Aims for about ${Math.round(lbPerWeek * 10) / 10} lb a week.`);
+    kcal = maint - deficit;
   } else if (preset in GAIN_SURPLUS) {
     kcal = maint * (1 + GAIN_SURPLUS[preset]!);
   }
 
-  if (kcal < bmr) {
-    kcal = bmr;
-    notes.push("Stopped at your estimated BMR. You can type a lower number yourself, but talk it over with a doctor first.");
+  const floor = Math.min(minimumKcal(sex), maint);
+  if (kcal < floor) {
+    kcal = floor;
+    notes.push(`Stopped at ${Math.round(floor)} kcal, the usual minimum for dieting without a doctor's supervision.`);
+  } else if (losing && kcal < bmr) {
+    notes.push("This is below your estimated BMR. That's normal for weight loss at a low activity level.");
   }
   kcal = Math.round(kcal / 10) * 10;
+  if (losing) {
+    const lb = Math.round((((maint - kcal) * 7) / KCAL_PER_LB) * 10) / 10;
+    notes.unshift(`About ${lb} lb a week before workouts. Logged workouts add to that.`);
+  }
 
   let proteinG: number;
   if (losing && bodyFatPct != null) {

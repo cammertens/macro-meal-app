@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
-  ACTIVITY_MULTIPLIERS, ESTIMATE_NOTE, PRESET_LABELS, ageOn, calculateBmr, kcalFromMacros, presetTargets,
+  ACTIVITY_MULTIPLIERS, ESTIMATE_NOTE, PRESET_LABELS, ageOn, calculateBmr, kcalFromMacros, minimumKcal, presetTargets,
   remainingCarbsG, targetBelowBmr, tdee, type ActivityLevel, type BmrMethod, type FormulaSex, type TargetPreset,
 } from "@/lib/calc";
 import { cmToFtIn, ftInToCm, kgToLb, lbToKg, type UnitSystem } from "@/lib/units";
@@ -119,6 +119,13 @@ export default function ProfileEditor(props: {
   const [fat, setFat] = useState(str(member.targetFatG));
   const [carbs, setCarbs] = useState(str(member.targetCarbsG));
   const [goal, setGoal] = useState(member.goalLabel ?? "");
+  // Carbs follow calories, protein and fat ("rest is carbs") until the person
+  // types a carbs number themselves. Starts on if the saved numbers already add up.
+  const [carbsAuto, setCarbsAuto] = useState(() => {
+    const { targetKcal: k, targetProteinG: p, targetFatG: f, targetCarbsG: c } = member;
+    if (k === null) return true;
+    return c === null || Math.abs(Math.round(remainingCarbsG(k, p ?? 0, f ?? 0)) - c) <= 1;
+  });
   const [preset, setPreset] = useState<TargetPreset>("maintain");
   const [presetNotes, setPresetNotes] = useState<string[]>([]);
 
@@ -242,6 +249,21 @@ export default function ProfileEditor(props: {
   }
 
   // ---------- save: targets ----------
+  /** Change calories/protein/fat; carbs refill if they're following. */
+  function setMacro(which: "kcal" | "protein" | "fat", value: string) {
+    const next = { kcal, protein, fat, [which]: value };
+    if (which === "kcal") setKcal(value);
+    if (which === "protein") setProtein(value);
+    if (which === "fat") setFat(value);
+    if (!carbsAuto) return;
+    const k = num(next.kcal);
+    const p = num(next.protein) ?? 0;
+    const f = num(next.fat) ?? 0;
+    if (k !== null && !Number.isNaN(k) && !Number.isNaN(p) && !Number.isNaN(f)) {
+      setCarbs(String(Math.round(remainingCarbsG(k, p, f))));
+    }
+  }
+
   function fillCarbs() {
     const k = num(kcal);
     const p = num(protein) ?? 0;
@@ -249,6 +271,7 @@ export default function ProfileEditor(props: {
     if (k === null || Number.isNaN(k) || Number.isNaN(p) || Number.isNaN(f))
       return setMsg({ section: "targets", text: "Enter calories (and protein/fat) first.", ok: false });
     setCarbs(String(Math.round(remainingCarbsG(k, p, f))));
+    setCarbsAuto(true);
     setMsg(null);
   }
 
@@ -261,12 +284,14 @@ export default function ProfileEditor(props: {
       tdee: tdee(bmr, activity),
       weightKg: latestKg,
       bodyFatPct: bf !== null && !Number.isNaN(bf) ? bf : null,
+      sex: sex || null,
     });
     setKcal(String(r.kcal));
     setProtein(String(r.proteinG));
     setFat(String(r.fatG));
     setCarbs(String(r.carbsG));
     setGoal(r.goalLabel);
+    setCarbsAuto(true);
     setPresetNotes(r.notes);
     setMsg({ section: "targets", text: "Filled in. Review the numbers, then tap Save targets.", ok: true });
   }
@@ -313,7 +338,9 @@ export default function ProfileEditor(props: {
 
   const macroKcal = kcalFromMacros(num(protein) || 0, num(fat) || 0, num(carbs) || 0);
   const targetK = num(kcal);
-  const belowBmr = targetBelowBmr(targetK !== null && !Number.isNaN(targetK) ? targetK : null, bmr);
+  const validK = targetK !== null && !Number.isNaN(targetK) ? targetK : null;
+  const belowMinimum = validK !== null && validK > 0 && validK < minimumKcal(sex || null);
+  const belowBmr = !belowMinimum && targetBelowBmr(validK, bmr);
   const weightUnit = us ? "lb" : "kg";
   const showWeight = (kg: number) => (us ? kgToLb(kg) : kg);
 
@@ -531,24 +558,28 @@ export default function ProfileEditor(props: {
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className={`${label} col-span-2`}>
             Calories
-            <input className={input} type="number" inputMode="numeric" value={kcal} onChange={(e) => setKcal(e.target.value)} />
+            <input className={input} type="number" inputMode="numeric" value={kcal} onChange={(e) => setMacro("kcal", e.target.value)} />
           </label>
           <label className={label}>
             Protein (g)
-            <input className={input} type="number" inputMode="numeric" value={protein} onChange={(e) => setProtein(e.target.value)} />
+            <input className={input} type="number" inputMode="numeric" value={protein} onChange={(e) => setMacro("protein", e.target.value)} />
           </label>
           <label className={label}>
             Fat (g)
-            <input className={input} type="number" inputMode="numeric" value={fat} onChange={(e) => setFat(e.target.value)} />
+            <input className={input} type="number" inputMode="numeric" value={fat} onChange={(e) => setMacro("fat", e.target.value)} />
           </label>
           <label className={label}>
             Carbs (g)
-            <input className={input} type="number" inputMode="numeric" value={carbs} onChange={(e) => setCarbs(e.target.value)} />
+            <input className={input} type="number" inputMode="numeric" value={carbs} onChange={(e) => { setCarbs(e.target.value); setCarbsAuto(false); }} />
           </label>
           <div className="flex items-end">
-            <button type="button" className="w-full rounded-lg border border-brand px-3 py-2 text-sm text-brand" onClick={fillCarbs}>
-              Rest is carbs
-            </button>
+            {carbsAuto ? (
+              <p className="pb-2 text-xs text-stone-500">Carbs fill the rest of your calories automatically.</p>
+            ) : (
+              <button type="button" className="w-full rounded-lg border border-brand px-3 py-2 text-sm text-brand" onClick={fillCarbs}>
+                Rest is carbs
+              </button>
+            )}
           </div>
           <label className={`${label} col-span-2`}>
             Goal (your words: maintain, cut, etc.)
@@ -562,10 +593,15 @@ export default function ProfileEditor(props: {
             {targetK ? ` (target ${targetK})` : ""}.
           </p>
         ) : null}
-        {belowBmr && (
+        {belowMinimum && (
           <p className="mt-2 rounded-lg bg-amber-50 p-2 text-sm text-amber-800">
-            This is below your estimated BMR ({bmr} kcal). You can still save it. Eating below BMR for long stretches
-            is worth talking over with a doctor.
+            This is under {minimumKcal(sex || null)} kcal, the usual minimum for dieting without a doctor&apos;s
+            supervision. You can still save it, but talk it over with a doctor first.
+          </p>
+        )}
+        {belowBmr && (
+          <p className="mt-2 text-xs text-stone-500">
+            Below your estimated BMR ({bmr} kcal). That&apos;s normal for weight loss at a low activity level.
           </p>
         )}
 

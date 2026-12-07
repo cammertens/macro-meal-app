@@ -161,20 +161,26 @@ test("presets: maintain, gain, loss, caps and floors", () => {
   const g = presetTargets("gain_lean", base);
   assert.equal(g.kcal, 2640);               // +10%
 
-  // 0.5% of 80 kg = 0.4 kg = 0.88 lb/week -> 441 kcal/day deficit
   const s = presetTargets("lose_slow", base);
-  assert.equal(s.kcal, Math.round((2400 - (0.4 / 0.45359237) * 3500 / 7) / 10) * 10);
+  assert.equal(s.kcal, 2160);               // 10% below TDEE
   assert.equal(s.proteinG, 160);            // 2.0 g/kg when losing
 
-  // heavy person: 1% would be > 2 lb/week, so it's capped at 1000 kcal/day
-  const heavy = presetTargets("lose_fast", { bmr: 2000, tdee: 3400, weightKg: 150 });
-  assert.equal(heavy.kcal, 2400);
+  // big TDEE: 25% would be > 2 lb/week, so it's capped at 1000 kcal/day
+  const heavy = presetTargets("lose_fast", { bmr: 3000, tdee: 4400, weightKg: 150 });
+  assert.equal(heavy.kcal, 3400);
   assert.ok(heavy.notes.some((n) => n.includes("Capped")));
 
-  // small person: a fast loss would go under BMR, so it stops at BMR
-  const small = presetTargets("lose_fast", { bmr: 1300, tdee: 1600, weightKg: 55 });
-  assert.equal(small.kcal, 1300);
-  assert.ok(small.notes.some((n) => n.includes("BMR")));
+  // sedentary TDEE is only 20% over BMR: the three loss speeds must still differ
+  const sed = { bmr: 1760, tdee: 1760 * 1.2, weightKg: 82, sex: "male" as const };
+  const speeds = (["lose_slow", "lose_standard", "lose_fast"] as const).map((p) => presetTargets(p, sed).kcal);
+  assert.ok(speeds[0] > speeds[1] && speeds[1] > speeds[2], speeds.join(" "));
+
+  // small person: a fast loss would go under 1,200, so it stops there
+  const small = presetTargets("lose_fast", { bmr: 1250, tdee: 1500, weightKg: 55, sex: "female" });
+  assert.equal(small.kcal, 1200);
+  assert.ok(small.notes.some((n) => n.includes("minimum")));
+  // floor never pushes a "loss" above maintenance
+  assert.ok(presetTargets("lose_fast", { bmr: 1000, tdee: 1100, weightKg: 45, sex: "male" }).kcal <= 1100);
 
   // body fat known while losing -> 2.3 g/kg of lean mass
   const lean = presetTargets("lose_standard", { ...base, bodyFatPct: 25 });
