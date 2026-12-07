@@ -373,6 +373,52 @@ select t_expect_error($$select save_saved_meal((select v::uuid from t_vars where
 select t_expect_error($$insert into saved_meal_portions select v::uuid, (select v::uuid from t_vars where k='meal'),
   (select v::uuid from t_vars where k='eveMember'), 1 from t_vars where k='hB'$$, 'cannot attach own portion to another household meal');
 
+-- ---------- planner ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into t_vars select 'slot', id from meal_slots where name = 'Dinner';
+insert into t_vars select 'snack', id from meal_slots where name = 'Snack';
+insert into t_vars select 'wifeId', id from members where display_name = 'Wife';
+insert into t_vars select 'camId', id from members where display_name = 'Cam';
+create or replace function pg_temp.v(key text) returns uuid language sql as $$ select v::uuid from public.t_vars where k = key $$;
+
+select t_assert(add_to_plan('2027-03-01', 2, pg_temp.v('slot'), array[pg_temp.v('camId'), pg_temp.v('wifeId')],
+  pg_temp.v('meal'), null, null, null, 'add') = 4, 'meal added for 2 people x 2 days');
+select t_assert((select quantity_grams from meal_plan_entries where plan_date = '2027-03-01' and member_id = pg_temp.v('wifeId') and food_id is not null) = 75
+  and (select quantity_grams from meal_plan_entries where plan_date = '2027-03-01' and member_id = pg_temp.v('camId') and food_id is not null) = 100,
+  'usual portion applied to scaling part');
+select t_assert((select count(*) from meal_plan_entries where plan_date between '2027-03-01' and '2027-03-02' and part_mode = 'same' and servings = 1) = 4, 'same part not scaled');
+select t_assert(add_to_plan('2027-03-01', 2, pg_temp.v('slot'), array[pg_temp.v('camId')], pg_temp.v('meal'), null, null, null, 'skip') = 0, 'skip leaves filled slots');
+select add_to_plan('2027-03-01', 1, pg_temp.v('slot'), array[pg_temp.v('camId')], pg_temp.v('meal'), null, null, null, 'replace');
+select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-01' and member_id = pg_temp.v('camId')) = 2, 'replace does not duplicate');
+select change_plan_portion((select group_id from meal_plan_entries where plan_date = '2027-03-01' and member_id = pg_temp.v('camId') limit 1), 0.5);
+select t_assert((select quantity_grams from meal_plan_entries where plan_date = '2027-03-01' and member_id = pg_temp.v('camId') and food_id is not null) = 50
+  and (select servings from meal_plan_entries where plan_date = '2027-03-01' and member_id = pg_temp.v('camId') and recipe_id is not null) = 1, 'portion change moves only scaling parts');
+select t_expect_error($$select add_to_plan('2027-03-01', 8, pg_temp.v('slot'), array[pg_temp.v('camId')], pg_temp.v('meal'), null, null, null, 'add')$$, '8 days blocked');
+
+insert into daily_items (household_id, member_id, slot_id, food_id, quantity_grams)
+select pg_temp.v('hA'), pg_temp.v('wifeId'), pg_temp.v('snack'), (select id from foods where name = 'Pasta, dry'), 28;
+select fill_daily_items('2027-04-01', '2027-04-03');
+select fill_daily_items('2027-04-01', '2027-04-03');
+select t_assert((select count(*) from meal_plan_entries where daily_item_id is not null) = 3, 'daily item added once per day');
+delete from meal_plan_entries where daily_item_id is not null and plan_date = '2027-04-02';
+select fill_daily_items('2027-04-01', '2027-04-03');
+select t_assert((select count(*) from meal_plan_entries where daily_item_id is not null) = 2, 'removed day stays removed');
+
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_assert((select count(*) from daily_items) + (select count(*) from daily_item_days) = 0, 'another household sees no daily items');
+select t_expect_error($$select add_to_plan('2027-03-09', 1, pg_temp.v('slot'), array[pg_temp.v('camId')], pg_temp.v('meal'), null, null, null, 'add')$$, 'cannot plan into another household');
+select fill_daily_items('2027-04-04', '2027-04-04');
+select remove_daily_item((select daily_item_id from meal_plan_entries limit 1), '2027-01-01');
+select change_plan_portion(gen_random_uuid(), 1);
+
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select count(*) from meal_plan_entries where daily_item_id is not null) = 2, 'outsider changed nothing');
+select remove_daily_item((select id from daily_items), '2027-04-03');
+select t_assert((select count(*) from meal_plan_entries where plan_date between '2027-04-01' and '2027-04-03') = 1
+  and (select count(*) from daily_items) = 0, 'stopping a daily item keeps earlier days');
+delete from saved_meals where id = pg_temp.v('meal');
+select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-02') = 4, 'deleting a meal keeps what was planned');
+
 -- ---------- Regenerating the code locks out the old one ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 select regenerate_invite_code();

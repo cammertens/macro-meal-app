@@ -82,7 +82,7 @@ export default function RecipeView({
     const { error } = await createClient().from("recipes").delete().eq("id", recipe.id);
     setBusy(false);
     if (error) {
-      return setMsg(error.code === "23503" ? "It's used in a saved meal or on a meal plan, so it can't be deleted. Hide it instead." : error.message);
+      return setMsg(error.code === "23503" ? "It's used in a saved meal, daily item or meal plan, so it can't be deleted. Hide it instead." : error.message);
     }
     router.replace("/cookbook?tab=recipes");
     router.refresh();

@@ -1,0 +1,233 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
+import { ui } from "@/lib/forms";
+import { localDateString } from "@/lib/dates";
+import { addDays, dayName, monthDay, weekStartOf } from "@/lib/plan";
+import { formatQuantity, type UnitSystem } from "@/lib/units";
+import { formatAmount } from "@/lib/recipes";
+import { leftText, macroText, nearestChoice, plateMacros, portionChoices } from "@/lib/meals";
+import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
+import AddPanel from "./AddPanel";
+import type { DailyItem, Entry, Slot } from "./types";
+
+const COLUMNS =
+  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id";
+
+export default function WeekPlanner({
+  meals, sources, members, slots, weekStartDay, householdId, unitSystem,
+}: {
+  meals: SavedMeal[];
+  sources: MealSource[];
+  members: MealMember[];
+  slots: Slot[];
+  weekStartDay: number;
+  householdId: string;
+  unitSystem: UnitSystem;
+}) {
+  const [today, setToday] = useState<string | null>(null); // from the device, not the server
+  const [date, setDate] = useState<string | null>(null);
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [daily, setDaily] = useState<DailyItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const now = localDateString();
+    setToday(now);
+    setDate(now);
+  }, []);
+
+  const start = date ? weekStartOf(date, weekStartDay) : null;
+
+  // The shown week, plus 6 more days so "already has food" can be checked.
+  const load = useCallback(async () => {
+    if (!start || !today) return;
+    const supabase = createClient();
+    const end = addDays(start, 6);
+    // Daily items go on today and later only; past days are left as they were.
+    if (end >= today) {
+      const fill = await supabase.rpc("fill_daily_items", { p_start: start > today ? start : today, p_end: end });
+      if (fill.error) return setError(fill.error.message);
+    }
+    const [e, d] = await Promise.all([
+      supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", start).lte("plan_date", addDays(start, 12)).order("created_at"),
+      supabase.from("daily_items").select("id, member_id, slot_id, saved_meal_id, recipe_id, food_id, servings, quantity_grams").order("created_at"),
+    ]);
+    const failed = e.error ?? d.error;
+    if (failed) return setError(failed.message);
+    setError(null);
+    setEntries((e.data ?? []) as Entry[]);
+    setDaily((d.data ?? []) as DailyItem[]);
+    setLoading(false);
+  }, [start, today]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (!date || !start || !today) return <p className="text-sm text-stone-500">Loading…</p>;
+
+  const byKey = new Map(sources.map((s) => [s.key, s]));
+  const keyOf = (x: { recipe_id: string | null; food_id: string | null }) => (x.recipe_id ? `r:${x.recipe_id}` : `f:${x.food_id}`);
+  const mealName = (id: string | null) => meals.find((m) => m.id === id)?.name;
+  const partOf = (e: Entry) => {
+    const source = byKey.get(keyOf(e));
+    return source ? [{ amount: Number(e.recipe_id ? e.servings : e.quantity_grams), per1: source.per1, mode: "own" as const }] : [];
+  };
+  const amountOf = (e: Entry) => {
+    if (e.recipe_id) {
+      const n = Number(e.servings);
+      return `${formatAmount(n)} serving${n === 1 ? "" : "s"}`;
+    }
+    return formatQuantity(Number(e.quantity_grams), byKey.get(keyOf(e))?.measure ?? "g", unitSystem);
+  };
+
+  async function run(action: () => PromiseLike<{ error: { message: string } | null }>) {
+    setBusy(true);
+    setMsg(null);
+    const { error } = await action();
+    if (error) setError(error.message);
+    else await load();
+    setBusy(false);
+  }
+  const removeEntries = (ids: string[]) => run(() => createClient().from("meal_plan_entries").delete().in("id", ids));
+  const stopDaily = (item: DailyItem, name: string) => {
+    if (!confirm(`Stop adding ${name} every day? It's removed from today onward.`)) return;
+    run(() => createClient().rpc("remove_daily_item", { p_id: item.id, p_from: today }));
+  };
+
+  const dayEntries = entries.filter((e) => e.plan_date === date);
+  const dinner = slots.find((s) => s.name === "Dinner");
+
+  return (
+    <section className="space-y-4 pb-8">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Week</h1>
+        <div className="flex items-center gap-3 text-sm">
+          <button type="button" aria-label="Previous week" className="px-2 text-brand" onClick={() => setDate(addDays(date, -7))}>‹</button>
+          <span>{monthDay(start)} – {monthDay(addDays(start, 6))}</span>
+          <button type="button" aria-label="Next week" className="px-2 text-brand" onClick={() => setDate(addDays(date, 7))}>›</button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-7 gap-1">
+        {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((d) => {
+          const planned = entries.some((e) => e.plan_date === d && e.slot_id === dinner?.id);
+          return (
+            <button key={d} type="button" onClick={() => { setDate(d); setAdding(false); setMsg(null); }}
+              className={`rounded-lg py-2 text-center text-xs ${d === date ? "bg-brand text-white" : "bg-white"} ${d === today ? "font-bold" : ""}`}>
+              <span className="block">{dayName(d)}</span>
+              <span className="block text-base">{Number(d.slice(8))}</span>
+              <span className="block">{planned ? "●" : "·"}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-stone-500">● = dinner planned. {date === today ? "Showing today." : <button type="button" className="text-brand underline" onClick={() => setDate(today)}>Back to today</button>}</p>
+
+      {error && <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{error}</p>}
+      {msg && <p className="rounded-lg bg-brand-soft px-4 py-3 text-sm text-brand">{msg}</p>}
+
+      {adding ? (
+        <AddPanel
+          date={date} today={today} meals={meals} sources={sources} members={members} slots={slots}
+          entries={entries.filter((e) => e.plan_date >= date)} householdId={householdId} unitSystem={unitSystem}
+          onClose={() => setAdding(false)}
+          onDone={async (m) => { setAdding(false); setMsg(m); await load(); }}
+        />
+      ) : (
+        <button type="button" className={`${ui.button} w-full`} onClick={() => { setAdding(true); setMsg(null); }}>
+          + Add to {dayName(date, "long")}
+        </button>
+      )}
+
+      {loading && <p className="text-sm text-stone-500">Loading the plan…</p>}
+
+      {!loading && members.map((person) => {
+        const mine = dayEntries.filter((e) => e.member_id === person.id);
+        const total = plateMacros(mine.flatMap(partOf), 1);
+        const left = leftText(person.targets, total);
+        return (
+          <div key={person.id} className={`${ui.card} space-y-3`}>
+            <div>
+              <h2 className="font-semibold">{person.name}</h2>
+              <p className="text-sm">Planned: {macroText(total)}</p>
+              <p className="text-sm text-stone-600">{left ? `Left: ${left}` : "No daily targets set."}</p>
+            </div>
+            {slots.map((slot) => {
+              const inSlot = mine.filter((e) => e.slot_id === slot.id);
+              if (inSlot.length === 0) return null;
+              // Parts of one saved meal show together.
+              const groups = new Map<string, Entry[]>();
+              for (const e of inSlot) groups.set(e.group_id ?? e.id, [...(groups.get(e.group_id ?? e.id) ?? []), e]);
+              return (
+                <div key={slot.id}>
+                  <p className="text-xs font-semibold uppercase text-stone-400">{slot.name}</p>
+                  <ul className="divide-y divide-stone-100">
+                    {[...groups.values()].map((g) => {
+                      const first = g[0];
+                      const meal = meals.find((m) => m.id === first.saved_meal_id);
+                      const title = mealName(first.saved_meal_id) ?? (g.length > 1 ? "Meal (since deleted)" : byKey.get(keyOf(first))?.name ?? "Unknown");
+                      const countPart = meal?.parts.find((p) => p.isCount);
+                      const choices = portionChoices(countPart?.displayAmount ?? null);
+                      const portion = first.portion == null ? null : Number(first.portion);
+                      return (
+                        <li key={first.group_id ?? first.id} className="py-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-sm font-medium">
+                              {title}
+                              {first.daily_item_id && <span className="font-normal text-stone-400"> · daily</span>}
+                            </span>
+                            <button type="button" aria-label={`Remove ${title} for ${person.name}`} className="px-1 text-red-600" disabled={busy}
+                              onClick={() => removeEntries(g.map((e) => e.id))}>✕</button>
+                          </div>
+                          <p className="text-xs text-stone-500">{macroText(plateMacros(g.flatMap(partOf), 1))}</p>
+                          <ul className="text-xs text-stone-500">
+                            {g.map((e) => (
+                              <li key={e.id}>{amountOf(e)}{g.length > 1 || meal ? ` · ${byKey.get(keyOf(e))?.name ?? "Unknown"}` : ""}</li>
+                            ))}
+                          </ul>
+                          {meal && first.group_id && portion != null && (
+                            <label className="mt-1 flex items-center gap-2 text-xs">
+                              {countPart ? "How many" : "Portion"}
+                              <select className="rounded border border-stone-300 bg-white px-1 py-1" disabled={busy}
+                                value={nearestChoice(choices, portion).multiplier}
+                                onChange={(ev) => run(() => createClient().rpc("change_plan_portion", { p_group_id: first.group_id, p_portion: Number(ev.target.value) }))}>
+                                {choices.map((c) => <option key={c.multiplier} value={c.multiplier}>{c.label}</option>)}
+                              </select>
+                            </label>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })}
+            {mine.length === 0 && <p className="text-sm text-stone-500">Nothing planned.</p>}
+          </div>
+        );
+      })}
+
+      {daily.length > 0 && (
+        <div className={`${ui.card} space-y-1 text-sm`}>
+          <h2 className="font-semibold">Daily items</h2>
+          {daily.map((item) => {
+            const name = mealName(item.saved_meal_id) ?? byKey.get(keyOf(item))?.name ?? "Unknown";
+            return (
+              <div key={item.id} className="flex items-center justify-between gap-2">
+                <span>{members.find((m) => m.id === item.member_id)?.name}: {name}</span>
+                <button type="button" className="text-xs text-red-700 underline" disabled={busy} onClick={() => stopDaily(item, name)}>Stop</button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

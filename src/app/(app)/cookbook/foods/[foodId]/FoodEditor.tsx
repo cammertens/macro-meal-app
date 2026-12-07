@@ -161,7 +161,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
       setBusy(null);
       return setMsg({
         section: "archive",
-        text: error.code === "23503" ? "It's used in a recipe, saved meal or meal plan, so it can't be deleted. Hide it instead." : error.message,
+        text: error.code === "23503" ? "It's used in a recipe, saved meal, daily item or meal plan, so it can't be deleted. Hide it instead." : error.message,
         ok: false,
       });
     }
