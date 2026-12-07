@@ -64,10 +64,15 @@ async function Recipes() {
   });
   return (
     <div className="space-y-3">
-      {/* One-time import of the saved-meals sheet; remove with /cookbook/import. */}
-      <Link href="/cookbook/import" className="block rounded-lg bg-brand-soft px-3 py-2 text-sm font-semibold text-brand">
-        Import my saved meals from the sheet ›
-      </Link>
+      <div className="grid grid-cols-2 gap-2">
+        <Link href="/cookbook/recipes/import" className="rounded-lg bg-brand-soft px-3 py-2 text-center text-sm font-semibold text-brand">
+          Import from a link or text
+        </Link>
+        {/* One-time import of the saved-meals sheet; remove with /cookbook/import. */}
+        <Link href="/cookbook/import" className="rounded-lg bg-brand-soft px-3 py-2 text-center text-sm font-semibold text-brand">
+          Import from my sheet
+        </Link>
+      </div>
       <RecipeList recipes={items} memberId={member?.id ?? null} householdId={member?.household_id ?? null} />
     </div>
   );

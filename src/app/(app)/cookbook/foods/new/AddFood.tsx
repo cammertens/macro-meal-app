@@ -14,7 +14,7 @@ export default function AddFood({ householdId, returnTo = null }: { householdId:
   const after = (id: string) => (returnTo ? `${returnTo}?addedFood=${id}` : `/cookbook/foods/${id}`);
   return (
     <section className="space-y-4">
-      <Link href={returnTo ?? "/cookbook?tab=foods"} className="text-sm text-brand">‹ {returnTo ? (returnTo.startsWith("/cookbook/import") ? "Back to import" : "Back to recipe") : "Foods"}</Link>
+      <Link href={returnTo ?? "/cookbook?tab=foods"} className="text-sm text-brand">‹ {returnTo ? (/import$/.test(returnTo) ? "Back to import" : "Back to recipe") : "Foods"}</Link>
       <h1 className="text-2xl font-bold">Add a food</h1>
       <div className="grid grid-cols-2 gap-2 rounded-lg bg-stone-200 p-1">
         {(["usda", "manual"] as const).map((m) => (

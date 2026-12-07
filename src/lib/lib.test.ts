@@ -15,6 +15,8 @@ import { servingToPer100, macrosFor, UNKNOWN_ITEM_GRAMS } from "./foods.ts";
 import { packageOptions, defaultPackage, packageText } from "./packages.ts";
 import { solvePortions, checkDay } from "./solver.ts";
 import { buildDraft } from "./importDraft.ts";
+import { isPrivateIp, urlProblem } from "./netGuard.ts";
+import { extractJsonLdRecipe, parseRecipeText, parseIngredientLine, parseYield, cleanText, suggestFoods, usdaQueryFor } from "./recipeImport.ts";
 import { SEED_FOODS, SEED_RECIPES } from "../data/savedMeals.ts";
 import { unitOptions, findUnit, ingredientGrams, amountText, ingredientLine, parseTags, recipeMacros, recipeProblems,
   suggestProteins, filterRecipes, titleCase, type RecipeListItem } from "./recipes.ts";
@@ -460,4 +462,113 @@ test("saved meals data: every ingredient points at a known food, titles unique",
     }
   }
   for (const f of Object.values(SEED_FOODS)) assert.ok(f.name.length <= 120 && f.q.length <= 100);
+});
+
+// ---------- recipe import (URL JSON-LD + pasted text) ----------
+test("JSON-LD recipe inside @graph with sections and entities", () => {
+  const html = `<html><head>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"x"}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[
+      {"@type":"Organization","name":"Blog"},
+      {"@type":["Recipe","NewsArticle"],"name":"Chicken &amp; Rice","recipeYield":["4","4 servings"],
+       "recipeIngredient":["1 lb chicken breast","1 &frac12; cups rice"],
+       "recipeInstructions":[{"@type":"HowToSection","name":"Rice","itemListElement":[{"@type":"HowToStep","text":"Rinse the rice."},{"@type":"HowToStep","text":"Cook it."}]},
+                             {"@type":"HowToStep","text":"<p>Grill the chicken.</p>"}]}
+    ]}</script></head></html>`;
+  const r = extractJsonLdRecipe(html, "https://example.com/r")!;
+  assert.equal(r.title, "Chicken & Rice");
+  assert.equal(r.servings, 4);
+  assert.deepEqual(r.ingredients, ["1 lb chicken breast", "1 ½ cups rice"]);
+  assert.deepEqual(r.steps, ["Rice: Rinse the rice.", "Cook it.", "Grill the chicken."]);
+  assert.equal(r.sourceUrl, "https://example.com/r");
+});
+
+test("JSON-LD: broken block skipped, no recipe -> null, steps as one string", () => {
+  assert.equal(extractJsonLdRecipe(`<script type="application/ld+json">{bad json</script>`), null);
+  const r = extractJsonLdRecipe(`<script type='application/ld+json'>{"@type":"Recipe","name":"Soup","recipeIngredient":["1 onion"],"recipeInstructions":"Chop.\\nSimmer."}</script>`)!;
+  assert.deepEqual(r.steps, ["Chop.", "Simmer."]);
+  assert.equal(parseYield("Makes 6"), 6);
+  assert.equal(parseYield(null), null);
+  assert.equal(cleanText("A&nbsp;<b>bold</b> &#39;x&#39;"), "A bold 'x'");
+});
+
+test("pasted caption with headings", () => {
+  const r = parseRecipeText(`Spicy Garlic Noodles 🍜
+Serves 4
+
+Ingredients:
+- 8 oz noodles
+• 2 tbsp chili oil
+
+Instructions
+1. Boil the noodles.
+2) Toss with oil.
+#dinner #easyrecipes`);
+  assert.equal(r.title, "Spicy Garlic Noodles 🍜");
+  assert.equal(r.servings, 4);
+  assert.deepEqual(r.ingredients, ["8 oz noodles", "2 tbsp chili oil"]);
+  assert.deepEqual(r.steps, ["Boil the noodles.", "Toss with oil."]);
+});
+
+test("pasted text without headings: amount lines are ingredients", () => {
+  const r = parseRecipeText("Tuna salad\n1 can tuna\n2 tbsp mayo\nMix everything together.");
+  assert.equal(r.title, "Tuna salad");
+  assert.deepEqual(r.ingredients, ["1 can tuna", "2 tbsp mayo"]);
+  assert.deepEqual(r.steps, ["Mix everything together."]);
+});
+
+test("ingredient lines", () => {
+  const p = (s: string) => {
+    const x = parseIngredientLine(s);
+    return [x.amount, x.unit, x.name];
+  };
+  assert.deepEqual(p("1 1/2 cups all-purpose flour, sifted"), [1.5, "cup", "all-purpose flour, sifted"]);
+  assert.deepEqual(p("1½ cups rice"), [1.5, "cup", "rice"]);
+  assert.deepEqual(p("2 Tablespoons soy sauce"), [2, "tbsp", "soy sauce"]);
+  assert.deepEqual(p("700g chicken breast"), [700, "g", "chicken breast"]);
+  assert.deepEqual(p("1 kg potatoes"), [1000, "g", "potatoes"]);
+  assert.deepEqual(p("4 fl oz milk"), [8, "tbsp", "milk"]);
+  assert.deepEqual(p("300 ml milk"), [300, "ml", "milk"]);
+  assert.deepEqual(p("3 cloves garlic, minced"), [3, "each", "garlic, minced"]);
+  assert.equal(parseIngredientLine("3 cloves garlic").each, "clove");
+  assert.deepEqual(p("2 large eggs"), [2, "each", "eggs"]);
+  assert.equal(parseIngredientLine("2 large eggs").each, "large");
+  assert.deepEqual(p("4 tortillas"), [4, "each", "tortillas"]);
+  assert.deepEqual(p("2 limes"), [2, "each", "limes"]);
+  assert.deepEqual(p("1 (15 oz) can black beans, drained"), [15, "oz", "can black beans, drained"]);
+  assert.deepEqual(p("2 chicken breasts (about 1 lb)"), [1, "lb", "chicken breasts"]);
+  const range = parseIngredientLine("2-3 tbsp honey");
+  assert.deepEqual([range.amount, range.unit, range.name], [2, "tbsp", "honey"]);
+  assert.match(range.check!, /range/);
+  assert.deepEqual(p("Salt and pepper to taste"), [null, null, "Salt and pepper to taste"]);
+  assert.match(parseIngredientLine("Salt to taste").check!, /taste/);
+  assert.deepEqual(p("pinch of red pepper flakes"), [null, null, "pinch of red pepper flakes"]);
+  assert.deepEqual(p("a handful basil"), [null, null, "handful basil"]);
+});
+
+test("food suggestions and USDA query", () => {
+  const foods = [
+    { id: "1", name: "Chicken, broilers or fryers, breast, meat only, raw" },
+    { id: "2", name: "Soup, chicken broth" },
+    { id: "3", name: "Rice, white, long-grain, raw" },
+  ];
+  assert.deepEqual(suggestFoods("boneless skinless chicken breasts", foods).map((f) => f.id), ["1", "2"]);
+  assert.deepEqual(suggestFoods("long grain white rice", foods).map((f) => f.id), ["3"]);
+  assert.deepEqual(suggestFoods("salt", foods), []);
+  assert.equal(usdaQueryFor("boneless skinless chicken breasts, cut into pieces"), "chicken breast");
+});
+
+test("recipe-link guard: private addresses and odd links refused", () => {
+  for (const ip of ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"]) {
+    assert.ok(isPrivateIp(ip), ip);
+  }
+  for (const ip of ["8.8.8.8", "172.32.0.1", "2606:4700::1111"]) assert.ok(!isPrivateIp(ip), ip);
+  assert.equal(urlProblem("https://www.allrecipes.com/recipe/1/"), null);
+  assert.ok(urlProblem("ftp://x.com"));
+  assert.ok(urlProblem("http://localhost:3000/"));
+  assert.ok(urlProblem("http://169.254.169.254/latest"));
+  assert.ok(urlProblem("https://user:pw@x.com"));
+  assert.ok(urlProblem("https://x.com:8443/"));
+  assert.ok(urlProblem("http://[::1]/"));
+  assert.ok(urlProblem("not a link"));
 });
