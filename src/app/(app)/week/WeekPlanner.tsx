@@ -15,6 +15,7 @@ import MealChecks from "@/components/MealChecks";
 import { stateOf, stateUpdate, totalOf } from "@/lib/tracking";
 import AddPanel from "./AddPanel";
 import AiPlanner from "./AiPlanner";
+import DayFiller from "./DayFiller";
 import BalancePanel, { type PersonBalance } from "./BalancePanel";
 import type { DailyItem, Entry, Slot } from "./types";
 
@@ -40,6 +41,7 @@ export default function WeekPlanner({
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [filling, setFilling] = useState(false);
   const [balance, setBalance] = useState<PersonBalance[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -202,7 +204,7 @@ export default function WeekPlanner({
         </button>
       )}
 
-      {!adding && !loading && date >= today && !asking && (
+      {!adding && !loading && date >= today && !asking && !filling && (
         <button type="button" className={`${ui.ghost} w-full`} onClick={() => { setAsking(true); setMsg(null); setBalance(null); }}>
           Ask AI to plan from {dayName(date, "long")}
         </button>
@@ -213,7 +215,18 @@ export default function WeekPlanner({
           onDone={async (m) => { setAsking(false); setMsg(m); await load(); }} />
       )}
 
-      {!adding && !asking && !loading && date >= today && dayEntries.length > 0 && !balance && (
+      {!adding && !asking && !filling && !loading && date >= today && (
+        <button type="button" className={`${ui.ghost} w-full`} onClick={() => { setFilling(true); setMsg(null); setBalance(null); }}>
+          Fill the rest of {dayName(date, "long")} with AI
+        </button>
+      )}
+      {filling && !adding && !asking && !loading && date >= today && (
+        <DayFiller key={date} date={date} meals={meals} sources={sources} members={members} slots={slots} entries={entries}
+          unitSystem={unitSystem} tolerance={tolerance} onClose={() => setFilling(false)}
+          onDone={async (m) => { setFilling(false); setMsg(m); await load(); }} />
+      )}
+
+      {!adding && !asking && !filling && !loading && date >= today && dayEntries.length > 0 && !balance && (
         <button type="button" className={`${ui.ghost} w-full`} disabled={busy} onClick={suggestBalance}>
           Balance {dayName(date, "long")}
         </button>

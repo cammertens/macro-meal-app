@@ -4,20 +4,17 @@ import { requireMember, UsdaError } from "@/lib/usdaServer";
 import { loadMealData } from "@/app/(app)/cookbook/meals/loadMeals";
 import { plateMacros } from "@/lib/meals";
 import { dayName } from "@/lib/plan";
+import { askGemini } from "@/lib/gemini";
 import { buildPrompt, parseReply, type AiOption } from "@/lib/planAi";
 
 // POST { request, dates[], twoNights } -> suggested meals, for review only.
 // Optional: without GEMINI_API_KEY the app works as before. Only the typed
 // request (names removed), meal names, tags and macros are sent to Google.
-const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 export async function POST(req: NextRequest) {
   try {
     await requireMember();
-    const key = process.env.GEMINI_API_KEY;
-    if (!key) return fail("The AI helper isn't set up yet (no Gemini key). You can still add meals yourself.", 503);
 
     const body = await req.json().catch(() => null);
     const request = typeof body?.request === "string" ? body.request.trim().slice(0, 500) : "";
@@ -55,18 +52,8 @@ export async function POST(req: NextRequest) {
       names: data.members.map((m) => m.name),
     });
 
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json" } }),
-      signal: AbortSignal.timeout(30_000),
-      cache: "no-store",
-    });
-    if (res.status === 429) return fail("The free AI limit was hit. Try again later, or add meals yourself.", 429);
-    if (!res.ok) return fail(`The AI didn't answer (${res.status}). Check the key in Vercel, or try again.`, 502);
-    const json = await res.json();
-    const parts: { text?: string }[] = json?.candidates?.[0]?.content?.parts ?? [];
-    const result = parseReply(parts.map((p) => p.text ?? "").join(""), options, dates.length, slotNames);
+    const reply = await askGemini(prompt);
+    const result = parseReply(reply, options, dates.length, slotNames);
     if (!result) return fail("The AI's answer didn't make sense. Try wording it differently.", 502);
     return NextResponse.json(result);
   } catch (e) {

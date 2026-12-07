@@ -75,3 +75,10 @@ test("large days still finish", () => {
   const r = balanceDates(["2027-01-04"], many, "dinner", sources, meals, { kcal: 1500 }, tol);
   assert.ok(r.days[0].after.within.kcal);
 });
+
+test("does not add a taco when fat is already over", () => {
+  const entries = [...dinner("2027-01-04"), chips("2027-01-04")];
+  // 1140 kcal, 41 g fat planned; calories and protein short, fat already past 30 g.
+  const r = balanceDates(["2027-01-04"], entries, "dinner", sources, meals, { kcal: 1350, protein: 120, fat: 30, carbs: 150 }, tol);
+  assert.ok(r.days[0].after.totals.fat <= r.days[0].before.totals.fat + 0.5);
+});

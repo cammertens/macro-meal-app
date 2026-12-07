@@ -58,8 +58,25 @@ export function missCost(totals: Macros, targets: Targets, tol: Tolerance): numb
 
 const SEARCH_LIMIT = 300_000;
 
-export function solveDay(day: Day, targets: Targets, tol: Tolerance): DaySolution {
+/**
+ * "Fat first, protein last": a change may not push fat further past the target
+ * (or past where the day already is) unless it brings at least 3 g of protein
+ * for each added gram of fat.
+ */
+function fatGuard(totals: Macros, base: Macros, targets: Targets): number {
+  if (targets.fat === undefined) return 0;
+  const excess = totals.fat - Math.max(targets.fat, base.fat);
+  if (excess <= 0.5 || totals.protein - base.protein >= 3 * (totals.fat - base.fat)) return 0;
+  return 100 + excess;
+}
+
+const asPlanned = (d: Day): Macros =>
+  d.knobs.reduce((m, k) => addMacros(m, k.choices.find((c) => c.value === k.current)?.macros ?? ZERO), d.fixed);
+
+export function solveDay(day: Day, targets: Targets, tol: Tolerance, guard: boolean | Macros = false): DaySolution {
   const { knobs } = day;
+  // The guard compares against the day as it is planned now.
+  const base = guard === true ? asPlanned(day) : guard || null;
   const evaluate = (pick: number[]) => {
     let totals = day.fixed;
     let penalty = 0;
@@ -68,7 +85,7 @@ export function solveDay(day: Day, targets: Targets, tol: Tolerance): DaySolutio
       totals = addMacros(totals, c.macros);
       penalty += c.penalty;
     }
-    return { totals, cost: missCost(totals, targets, tol) + penalty };
+    return { totals, cost: missCost(totals, targets, tol) + penalty + (base ? fatGuard(totals, base, targets) : 0) };
   };
   const nearestTo = (k: Knob, v: number) =>
     k.choices.reduce((best, c, i) => (Math.abs(c.value - v) < Math.abs(k.choices[best].value - v) ? i : best), 0);
@@ -136,7 +153,7 @@ export function solveDay(day: Day, targets: Targets, tol: Tolerance): DaySolutio
  */
 export function solveBatch(days: Day[], shared: string | null, targets: Targets, tol: Tolerance): DaySolution[] {
   const first = shared ? days[0]?.knobs.find((k) => k.id === shared) : undefined;
-  if (!first) return days.map((d) => solveDay(d, targets, tol));
+  if (!first) return days.map((d) => solveDay(d, targets, tol, true));
   let best: DaySolution[] | null = null;
   let bestCost = Infinity;
   for (const option of first.choices) {
@@ -145,6 +162,7 @@ export function solveBatch(days: Day[], shared: string | null, targets: Targets,
         { fixed: d.fixed, knobs: d.knobs.map((k) => (k.id === shared ? { ...k, choices: k.choices.filter((c) => c.value === option.value) } : k)) },
         targets,
         tol,
+        asPlanned(d),
       ),
     );
     // A day whose dinner knob has no such value can't use this option.
@@ -155,7 +173,7 @@ export function solveBatch(days: Day[], shared: string | null, targets: Targets,
       best = solved;
     }
   }
-  return best ?? days.map((d) => solveDay(d, targets, tol));
+  return best ?? days.map((d) => solveDay(d, targets, tol, true));
 }
 
 /** Biggest calories this day can reach. */
