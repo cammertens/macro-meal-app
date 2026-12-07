@@ -10,10 +10,18 @@ import {
   type ImportedRecipe, type ParsedLine,
 } from "@/lib/recipeImport";
 import FoodMatcher, { type MyFood } from "../../FoodMatcher";
+import { canMeasure, rankCandidates } from "@/lib/autoMatch";
+import { defaultPackage } from "@/lib/packages";
+import type { ParsedUsdaFood } from "@/lib/usda";
+import { saveNewFood } from "../../foods/saveFood";
+import { findOnUsda } from "./autoMatchLine";
 
 interface Line extends ParsedLine {
   foodId: string | null;
   skip: boolean;
+  auto?: boolean;                 // picked by the app, worth a glance
+  pending?: ParsedUsdaFood | null; // USDA pick, not saved until accepted
+  tried?: boolean;                // auto-match already ran for this line
 }
 
 interface State {
@@ -49,6 +57,10 @@ export default function RecipeImport({
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const applied = useRef(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const matching = useRef(false);
 
   const pickable = useMemo(() => myFoods.filter((f) => !f.archived && !f.restaurant), [myFoods]);
   const foodById = useMemo(() => new Map(myFoods.map((f) => [f.id, f])), [myFoods]);
@@ -62,7 +74,7 @@ export default function RecipeImport({
     if (saved?.v === 1) {
       if (addedFoodId && !applied.current && saved.addingFor != null && saved.lines[saved.addingFor]) {
         applied.current = true;
-        saved.lines[saved.addingFor] = { ...saved.lines[saved.addingFor], foodId: addedFoodId, skip: false };
+        saved.lines[saved.addingFor] = { ...saved.lines[saved.addingFor], foodId: addedFoodId, pending: null, auto: false, skip: false };
         saved.addingFor = null;
         router.replace(pathname, { scroll: false });
       }
@@ -78,6 +90,37 @@ export default function RecipeImport({
       else localStorage.removeItem(STATE_KEY);
     } catch {}
   }, [st, loaded]);
+
+  // Auto-match, one line at a time: the household's foods first, then USDA.
+  const nextLine = st ? st.lines.findIndex((l) => !l.skip && !l.foodId && !l.pending && !l.tried) : -1;
+  useEffect(() => {
+    if (!loaded || !st || nextLine < 0 || matching.current || matchError) return;
+    const line = st.lines[nextLine];
+    matching.current = true;
+    (async () => {
+      let patch: Partial<Line> = { tried: true };
+      try {
+        const own = rankCandidates(line.name, pickable);
+        const mine = own.find((f) => canMeasure(line, f)) ?? own[0];
+        if (mine) patch = { tried: true, foodId: mine.id, auto: true };
+        else {
+          const found = await findOnUsda(line);
+          if (found) patch = { tried: true, pending: found, auto: true };
+        }
+        // Apply only if this is still the same untouched line.
+        setSt((s) =>
+          s
+            ? { ...s, lines: s.lines.map((l, k) => (k === nextLine && l.text === line.text && !l.foodId && !l.pending ? { ...l, ...patch } : l)) }
+            : s,
+        );
+      } catch (e) {
+        setMatchError(e instanceof Error ? e.message : "Auto-match stopped.");
+      }
+      matching.current = false;
+      setRetry((n) => n + 1);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, nextLine, matchError, retry]);
 
   function start(r: ImportedRecipe) {
     if (!r.ingredients.length) {
@@ -99,6 +142,7 @@ export default function RecipeImport({
       addingFor: null,
     });
     setError(null);
+    setMatchError(null);
   }
 
   async function importLink(e: React.FormEvent) {
@@ -130,11 +174,56 @@ export default function RecipeImport({
   const setLine = (i: number, patch: Partial<Line>) =>
     setSt((s) => (s ? { ...s, lines: s.lines.map((l, k) => (k === i ? { ...l, ...patch } : l)) } : s));
 
-  function openInEditor() {
-    if (!st) return;
+  async function openInEditor() {
+    if (!st || saving) return;
     const used = st.lines.map((l, i) => ({ l, key: `l${i}` })).filter(({ l }) => !l.skip);
-    const unmatched = used.filter(({ l }) => !l.foodId).length;
+    const unmatched = used.filter(({ l }) => !l.foodId && !l.pending).length;
     if (unmatched && !confirm(`${unmatched} ingredient(s) have no food yet and will be left out. Continue?`)) return;
+    // Now that the list is accepted, save the USDA picks to Foods.
+    const portionsById = new Map(myFoods.map((f) => [f.id, f.portions]));
+    const liquids = new Set(myFoods.filter((f) => f.measure === "ml").map((f) => f.id));
+    const idByLine = new Map<string, string>();
+    const savedByFdc = new Map<number, string>();
+    setSaving(true);
+    for (const { l, key } of used) {
+      if (l.foodId) idByLine.set(key, l.foodId);
+      const food = l.pending;
+      if (l.foodId || !food?.per100) continue;
+      let id = savedByFdc.get(food.fdcId);
+      if (!id) {
+        const servingIdx = food.portions.findIndex((p) => p.isServing);
+        const defaultIdx = servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1;
+        const pkg = defaultPackage(food.aisleGuess, food.portions, food.measure);
+        const r = await saveNewFood({
+          householdId,
+          name: food.name,
+          brand: food.brand,
+          source: "usda",
+          fdcId: food.fdcId,
+          per100: food.per100,
+          measure: food.measure,
+          aisle: food.aisleGuess,
+          packageGrams: pkg?.grams ?? null,
+          packageLabel: pkg?.label ?? null,
+          groceryExclude: false,
+          portions: food.portions.map((p, i) => ({ label: p.label, grams: p.grams, isDefault: i === defaultIdx })),
+        });
+        id = r.ok ? r.id : r.existingId;
+        if (!id) {
+          setSaving(false);
+          alert(`Couldn't save "${food.name}": ${r.ok ? "" : r.error}`);
+          return;
+        }
+        savedByFdc.set(food.fdcId, id);
+      }
+      idByLine.set(key, id);
+      if (!portionsById.has(id)) {
+        portionsById.set(id, food.portions);
+        if (food.measure === "ml") liquids.add(id);
+      }
+    }
+    setSaving(false);
+
     const servings = Number(st.servings);
     const { draft } = buildDraft(
       {
@@ -153,10 +242,10 @@ export default function RecipeImport({
           volume: l.volume,
         })),
       },
-      Object.fromEntries(used.filter(({ l }) => l.foodId).map(({ l, key }) => [key, l.foodId!])),
-      new Map(myFoods.map((f) => [f.id, f.portions])),
+      Object.fromEntries(idByLine),
+      portionsById,
       newId,
-      new Set(myFoods.filter((f) => f.measure === "ml").map((f) => f.id)),
+      liquids,
     );
     try {
       if (localStorage.getItem(NEW_RECIPE_DRAFT_KEY) && !confirm("This replaces the unsaved new recipe you started. Continue?")) return;
@@ -213,7 +302,8 @@ export default function RecipeImport({
 
   // ---------- step 2: match each line to a food ----------
   const active = st.lines.filter((l) => !l.skip);
-  const matched = active.filter((l) => l.foodId).length;
+  const matched = active.filter((l) => l.foodId || l.pending).length;
+  const left = active.filter((l) => !l.foodId && !l.pending && !l.tried).length;
 
   return (
     <div className="space-y-4">
@@ -227,15 +317,22 @@ export default function RecipeImport({
           <input className={ui.input} type="number" inputMode="decimal" value={st.servings} onChange={(e) => setSt({ ...st, servings: e.target.value })} />
         </label>
         <p className="text-sm text-stone-600">
-          Match each ingredient to one of your foods ({matched} of {active.length} done). Skip things you don&apos;t count, like water or
-          &quot;salt to taste&quot;. Amounts get a final check in the editor.
+          {left > 0 && !matchError ? `Finding foods… ${left} to go. ` : ""}
+          {matched} of {active.length} matched. Check each &quot;Auto&quot; pick (raw or cooked, right cut), change any that are wrong,
+          then open in the editor. New foods are saved only then.
         </p>
+        {matchError && (
+          <p className="text-sm text-red-700">
+            {matchError}{" "}
+            <button type="button" className="underline" onClick={() => setMatchError(null)}>Try again</button>
+          </p>
+        )}
       </div>
 
       <ul className="space-y-2">
         {st.lines.map((l, i) => {
           const food = l.foodId ? foodById.get(l.foodId) : null;
-          const sugg = l.foodId ? [] : suggestFoods(l.name, pickable);
+          const sugg = l.foodId || l.pending ? [] : suggestFoods(l.name, pickable);
           return (
             <li key={i} className={`${ui.card} ${l.skip ? "opacity-60" : ""}`}>
               <p className="font-medium">{l.text}</p>
@@ -246,10 +343,24 @@ export default function RecipeImport({
 
               {l.skip ? (
                 <button type="button" className="mt-2 text-sm text-brand underline" onClick={() => setLine(i, { skip: false })}>Include</button>
-              ) : food ? (
-                <div className="mt-2 flex items-center justify-between gap-2 text-sm">
-                  <span className="text-green-700">✓ {food.name}{food.brand ? ` (${food.brand})` : ""}</span>
-                  <button type="button" className="text-stone-500 underline" onClick={() => setLine(i, { foodId: null })}>Change</button>
+              ) : food || l.pending ? (
+                <div className="mt-2 flex items-start justify-between gap-2 text-sm">
+                  <span className={l.auto ? "text-amber-800" : "text-green-700"}>
+                    {l.auto ? "Auto: " : "✓ "}
+                    {food ? `${food.name}${food.brand ? ` (${food.brand})` : ""}` : `${l.pending!.name}${l.pending!.brand ? ` (${l.pending!.brand})` : ""}`}
+                    {l.pending?.per100 && (
+                      <span className="block text-xs text-stone-500">
+                        New from USDA · {l.pending.per100.kcal} kcal per 100 {l.pending.measure === "ml" ? "mL" : "g"}
+                      </span>
+                    )}
+                    {!canMeasure(l, food ?? l.pending!) && (
+                      <span className="block text-xs text-red-700">Can&apos;t convert this unit for this food; you&apos;ll enter the amount.</span>
+                    )}
+                  </span>
+                  <span className="flex shrink-0 gap-3">
+                    <button type="button" className="text-stone-500 underline" onClick={() => setLine(i, { foodId: null, pending: null, auto: false, tried: true })}>Change</button>
+                    <button type="button" className="text-stone-500 underline" onClick={() => setLine(i, { skip: true })}>Skip</button>
+                  </span>
                 </div>
               ) : (
                 <div className="mt-2 space-y-2">
@@ -260,7 +371,7 @@ export default function RecipeImport({
                           key={f.id}
                           type="button"
                           className="rounded-full border border-stone-300 px-3 py-1 text-left text-xs"
-                          onClick={() => setLine(i, { foodId: f.id })}
+                          onClick={() => setLine(i, { foodId: f.id, auto: false })}
                         >
                           {f.name}
                         </button>
@@ -290,7 +401,7 @@ export default function RecipeImport({
                       current={null}
                       returnTo="/cookbook/recipes/import"
                       onMatch={(id, refresh) => {
-                        setLine(i, { foodId: id });
+                        setLine(i, { foodId: id, pending: null, auto: false, tried: true });
                         setOpen(null);
                         if (refresh) router.refresh();
                       }}
@@ -311,7 +422,9 @@ export default function RecipeImport({
       )}
 
       <div className="flex gap-2">
-        <button type="button" className={`${ui.button} flex-1`} onClick={openInEditor}>Open in editor</button>
+        <button type="button" className={`${ui.button} flex-1`} onClick={openInEditor} disabled={saving || (left > 0 && !matchError)}>
+          {saving ? "Saving foods…" : left > 0 && !matchError ? "Finding foods…" : "Open in editor"}
+        </button>
         <button
           type="button"
           className="rounded-lg border border-stone-300 px-4 py-2 font-semibold text-stone-700"

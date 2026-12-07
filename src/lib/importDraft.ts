@@ -4,6 +4,7 @@
 
 import { formatAmount, titleCase, unitOptions } from "./recipes.ts";
 import type { Measure, Portion } from "./units";
+import { pieceLabel } from "./autoMatch.ts";
 
 export interface DraftRow {
   rowId: string;
@@ -81,8 +82,15 @@ export function buildDraft(
     const unit = alt ? alt.unit : ing.unit;
     let unitKey: string | null = null;
     if (unit === "each") {
-      const re = new RegExp(ing.each ?? ".", "i");
-      unitKey = options.find((o) => o.kind === "portion" && re.test(o.label))?.key ?? null;
+      const servings = options.filter((o) => o.kind === "portion");
+      if (!ing.each || ing.each === ".") {
+        // A plain count must land on a one-item serving, not "1 cup, chopped".
+        const label = pieceLabel(servings.map((o) => o.label));
+        unitKey = servings.find((o) => o.label === label)?.key ?? null;
+      } else {
+        const re = new RegExp(ing.each, "i");
+        unitKey = servings.find((o) => re.test(o.label))?.key ?? null;
+      }
     } else {
       unitKey = options.find((o) => o.key === unit)?.key ?? null;
     }

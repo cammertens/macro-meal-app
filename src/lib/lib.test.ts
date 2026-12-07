@@ -1,3 +1,4 @@
+import { rankCandidates, coreWords, pieceLabel, canMeasure } from "./autoMatch.ts";
 // Run: npm test   (uses Node's built-in test runner; no extra packages)
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -624,4 +625,31 @@ test("measured foods: volume units only, and the recipe's cups win over a printe
   assert.equal(dry.amount, "42");
   assert.equal(dry.unitKey, "g");
   assert.equal(defaultPackage("condiments", [], "ml")!.label, "16 fl oz");
+});
+
+test("auto-match picks the plain raw food, not a different form", () => {
+  const pick = (q: string, names: string[]) => rankCandidates(q, names.map((name) => ({ name })))[0]?.name ?? null;
+  assert.deepEqual(coreWords("boneless, skinless chicken thighs"), ["chicken", "thigh"]);
+  assert.equal(
+    pick("short-grain rice", ["Rice, white, short-grain, cooked", "Rice flour, white", "Crackers, rice", "Rice, white, short-grain, raw"]),
+    "Rice, white, short-grain, raw",
+  );
+  assert.equal(
+    pick("boneless, skinless chicken thighs", ["Chicken, thigh, meat and skin, raw", "Chicken, thigh, meat only, cooked, fried", "Chicken, thigh, meat only, raw"]),
+    "Chicken, thigh, meat only, raw",
+  );
+  assert.equal(pick("pineapple juice", ["Pineapple, raw", "Pineapple juice, canned or bottled, unsweetened"]), null);
+  assert.equal(pick("carrots", ["Carrots, raw", "Carrot juice, canned", "Babyfood, carrots"]), "Carrots, raw");
+  assert.equal(pick("shirodashi", ["Soup, stock, fish"]), null);
+  assert.equal(pick("mayonnaise", ["Salad dressing, mayonnaise, regular"]), "Salad dressing, mayonnaise, regular");
+  assert.equal(pick("garlic cloves", ["Spices, garlic powder", "Garlic, raw"]), "Garlic, raw");
+  assert.equal(pick("large eggs", ["Egg, whole, dried", "Egg, whole, raw, fresh"]), "Egg, whole, raw, fresh");
+  assert.equal(pick("all-purpose flour", ["Wheat flour, white, all-purpose, enriched, bleached"]), "Wheat flour, white, all-purpose, enriched, bleached");
+});
+
+test("a plain count never lands on a cup or ounce serving", () => {
+  assert.equal(pieceLabel(["1 cup, chopped", "1 small", "1 medium"]), "1 medium");
+  assert.equal(pieceLabel(["1 cup", "1 oz"]), null);
+  assert.equal(canMeasure({ unit: "each", each: "." }, { portions: [{ label: "1 cup", grams: 128 }] }), false);
+  assert.equal(canMeasure({ unit: "cup" }, { portions: [{ label: "1 cup", grams: 200 }] }), true);
 });
