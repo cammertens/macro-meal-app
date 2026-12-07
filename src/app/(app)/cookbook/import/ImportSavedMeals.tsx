@@ -20,6 +20,7 @@ export interface MyFood {
 }
 
 const MAP_KEY = "macro:import-food-map";
+const IMPORTABLE = SEED_RECIPES.filter((r) => r.servings > 1);
 const newId = () => Math.random().toString(36).slice(2, 10);
 
 export default function ImportSavedMeals({
@@ -73,7 +74,9 @@ export default function ImportSavedMeals({
   const matchedCount = usage.filter(([k]) => map[k]).length;
 
   const saved = new Set(savedTitles);
-  const recipeRows = SEED_RECIPES.map((r) => {
+  // Only the true batch recipes for now. Plate dishes (tacos, burgers, bowls…)
+  // come in as Saved meals, where each person's amounts are worked out from targets.
+  const recipeRows = IMPORTABLE.map((r) => {
     const keys = [...new Set(r.ings.map((i) => i.f))];
     const missing = keys.filter((k) => !map[k]);
     return { r, missing, done: saved.has(r.title.toLowerCase()) };
@@ -81,7 +84,7 @@ export default function ImportSavedMeals({
   const doneCount = recipeRows.filter((x) => x.done).length;
 
   function openInEditor(i: number) {
-    const seed = SEED_RECIPES[i];
+    const seed = IMPORTABLE[i];
     const { draft, missingFoods } = buildDraft(seed, map, portionsByFood, newId);
     if (missingFoods.length && !confirm(`${missingFoods.length} ingredient(s) aren't matched yet and will be left out. Open anyway?`)) return;
     try {
@@ -104,15 +107,18 @@ export default function ImportSavedMeals({
           Foods), or pick one you already have.
         </p>
         <p>
-          <strong>2. Recipes:</strong> {doneCount} of {SEED_RECIPES.length} saved. Each opens in the editor filled in; check the lines marked
+          <strong>2. Recipes:</strong> {doneCount} of {IMPORTABLE.length} batch recipes saved. Each opens in the editor filled in; check the lines marked
           &quot;check&quot;, fill any blank amounts, then save.
         </p>
-        <p className="text-xs text-stone-500">Matches are remembered on this phone.</p>
+        <p className="text-xs text-stone-500">
+          Matches are remembered on this phone. Plate dishes (tacos, burgers, bowls…) arrive with Saved meals, so their foods are listed
+          here too.
+        </p>
       </div>
 
       <nav className="grid grid-cols-2 gap-2 rounded-lg bg-stone-200 p-1">
         <button type="button" className={chip(tab === "foods")} onClick={() => setTab("foods")}>Foods ({matchedCount}/{usage.length})</button>
-        <button type="button" className={chip(tab === "recipes")} onClick={() => setTab("recipes")}>Recipes ({doneCount}/{SEED_RECIPES.length})</button>
+        <button type="button" className={chip(tab === "recipes")} onClick={() => setTab("recipes")}>Recipes ({doneCount}/{IMPORTABLE.length})</button>
       </nav>
 
       <label className="flex items-center gap-2 text-sm text-stone-600">
@@ -185,7 +191,7 @@ export default function ImportSavedMeals({
                 )}
               </li>
             ))}
-          {!showDone && doneCount === SEED_RECIPES.length && <li className="py-2 text-sm text-stone-600">All recipes imported. 🎉</li>}
+          {!showDone && doneCount === IMPORTABLE.length && <li className="py-2 text-sm text-stone-600">All recipes imported. 🎉</li>}
         </ul>
       )}
     </div>
