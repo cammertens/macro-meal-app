@@ -13,6 +13,8 @@ test("people's names never reach the AI", () => {
   assert.equal(stripNames("salsa and samosas", names), "salsa and samosas");
   const prompt = buildPrompt({ request: "Rivera likes steak", dayNames: ["Monday"], slots: ["Dinner"], options, twoNights: true, names });
   assert.doesNotMatch(prompt, /alex|rivera|\bsam\b/i);
+  assert.match(prompt, /"id":"o1","type":"full meal"/);
+  assert.match(prompt, /"id":"o2","type":"single recipe"/);
 });
 
 test("only real days, meal times and listed meals survive", () => {

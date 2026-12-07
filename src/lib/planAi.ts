@@ -38,6 +38,7 @@ export function buildPrompt(args: {
 }): string {
   const list = args.options.map((o, i) => ({
     id: `o${i + 1}`,
+    type: o.key.startsWith("m:") ? "full meal" : "single recipe",
     name: stripNames(o.name, args.names),
     tags: o.tags,
     kcal: Math.round(o.kcal),
@@ -47,6 +48,7 @@ export function buildPrompt(args: {
   }));
   return [
     "You choose meals for a home meal plan. Use ONLY meals from the list, by id.",
+    "A \"full meal\" is a whole plate this household saved. Always prefer it over a \"single recipe\" of the same food; use a single recipe only when no full meal fits.",
     `Days: ${args.dayNames.map((d, i) => `${i + 1}=${d}`).join(", ")}.`,
     `Meal times: ${args.slots.join(", ")}. Plan Dinner unless the request asks for other meal times.`,
     args.twoNights ? "Each dinner covers two days in a row (leftovers), unless the request says otherwise." : "",
