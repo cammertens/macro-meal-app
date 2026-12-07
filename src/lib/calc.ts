@@ -104,3 +104,86 @@ export function remainingCarbsG(targetKcal: number, proteinG: number, fatG: numb
 export function workoutKcal(met: number, weightKg: number, minutes: number): number {
   return met * weightKg * (minutes / 60);
 }
+
+// ---------- target presets ----------
+// A preset only FILLS the target fields; the person reviews and saves. Sources
+// (see macro-calculators.md): loss 0.5–1% body weight/week, capped at 2 lb/week
+// (Academy of Nutrition and Dietetics: 1–2 lb/week); gain +10–20% over TDEE
+// (Iraki et al. 2019); protein 1.4–2.0 g/kg (ISSN 2017), 2.3 g/kg lean mass in a
+// deficit (low end of ISSN 2017 body-composition stand); fat within the
+// 20–35% AMDR. 3,500 kcal per lb is a rough rule of thumb, so presets are
+// estimates like everything else here.
+
+export type TargetPreset = "lose_slow" | "lose_standard" | "lose_fast" | "maintain" | "gain_lean" | "gain_faster";
+
+export const PRESET_LABELS: Record<TargetPreset, string> = {
+  lose_slow: "Lose: slow",
+  lose_standard: "Lose: standard",
+  lose_fast: "Lose: fast",
+  maintain: "Maintain",
+  gain_lean: "Gain: lean",
+  gain_faster: "Gain: faster",
+};
+
+const LOSS_PCT_PER_WEEK: Partial<Record<TargetPreset, number>> = { lose_slow: 0.005, lose_standard: 0.0075, lose_fast: 0.01 };
+const GAIN_SURPLUS: Partial<Record<TargetPreset, number>> = { gain_lean: 0.1, gain_faster: 0.2 };
+export const MAX_LOSS_LB_PER_WEEK = 2;
+export const KCAL_PER_LB = 3500;
+const KG_PER_LB = 0.45359237;
+
+export interface PresetInput {
+  bmr: number;
+  tdee: number;
+  weightKg: number;
+  bodyFatPct?: number | null;
+}
+
+export interface PresetResult {
+  kcal: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  goalLabel: string;
+  /** Plain-English notes to show next to the numbers. */
+  notes: string[];
+}
+
+export function presetTargets(preset: TargetPreset, input: PresetInput): PresetResult {
+  const { bmr, tdee: maint, weightKg, bodyFatPct } = input;
+  const notes: string[] = [];
+  const losing = preset in LOSS_PCT_PER_WEEK;
+
+  let kcal = maint;
+  if (losing) {
+    let lbPerWeek = (weightKg * LOSS_PCT_PER_WEEK[preset]!) / KG_PER_LB;
+    if (lbPerWeek > MAX_LOSS_LB_PER_WEEK) {
+      lbPerWeek = MAX_LOSS_LB_PER_WEEK;
+      notes.push(`Capped at ${MAX_LOSS_LB_PER_WEEK} lb a week, the usual upper limit for safe loss.`);
+    }
+    kcal = maint - (lbPerWeek * KCAL_PER_LB) / 7;
+    notes.push(`Aims for about ${Math.round(lbPerWeek * 10) / 10} lb a week.`);
+  } else if (preset in GAIN_SURPLUS) {
+    kcal = maint * (1 + GAIN_SURPLUS[preset]!);
+  }
+
+  if (kcal < bmr) {
+    kcal = bmr;
+    notes.push("Stopped at your estimated BMR. You can type a lower number yourself, but talk it over with a doctor first.");
+  }
+  kcal = Math.round(kcal / 10) * 10;
+
+  let proteinG: number;
+  if (losing && bodyFatPct != null) {
+    proteinG = 2.3 * weightKg * (1 - bodyFatPct / 100);
+    notes.push("Protein is based on your lean mass because you entered body fat %.");
+  } else {
+    proteinG = (losing ? 2.0 : 1.6) * weightKg;
+  }
+  proteinG = Math.round(proteinG);
+
+  const fatG = Math.round((kcal * (losing ? 0.25 : 0.3)) / 9);
+  const carbsG = Math.round(remainingCarbsG(kcal, proteinG, fatG));
+  if (carbsG === 0) notes.push("Protein and fat already use all the calories, so carbs are 0. Lower protein or fat.");
+
+  return { kcal, proteinG, fatG, carbsG, goalLabel: PRESET_LABELS[preset], notes };
+}

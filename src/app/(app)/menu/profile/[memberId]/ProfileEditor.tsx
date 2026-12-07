@@ -4,8 +4,8 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
-  ACTIVITY_MULTIPLIERS, ESTIMATE_NOTE, ageOn, calculateBmr, kcalFromMacros, remainingCarbsG,
-  targetBelowBmr, tdee, type ActivityLevel, type BmrMethod, type FormulaSex,
+  ACTIVITY_MULTIPLIERS, ESTIMATE_NOTE, PRESET_LABELS, ageOn, calculateBmr, kcalFromMacros, presetTargets,
+  remainingCarbsG, targetBelowBmr, tdee, type ActivityLevel, type BmrMethod, type FormulaSex, type TargetPreset,
 } from "@/lib/calc";
 import { cmToFtIn, ftInToCm, kgToLb, lbToKg, type UnitSystem } from "@/lib/units";
 import { localDateString } from "@/lib/dates";
@@ -119,6 +119,8 @@ export default function ProfileEditor(props: {
   const [fat, setFat] = useState(str(member.targetFatG));
   const [carbs, setCarbs] = useState(str(member.targetCarbsG));
   const [goal, setGoal] = useState(member.goalLabel ?? "");
+  const [preset, setPreset] = useState<TargetPreset>("maintain");
+  const [presetNotes, setPresetNotes] = useState<string[]>([]);
 
   // ----- weight entry -----
   const [weightIn, setWeightIn] = useState("");
@@ -248,6 +250,25 @@ export default function ProfileEditor(props: {
       return setMsg({ section: "targets", text: "Enter calories (and protein/fat) first.", ok: false });
     setCarbs(String(Math.round(remainingCarbsG(k, p, f))));
     setMsg(null);
+  }
+
+  // Presets only fill the fields; nothing is saved until "Save targets".
+  const presetReady = !isMinor && bmr !== null && latestKg !== null;
+  function applyPreset() {
+    if (!presetReady || bmr === null || latestKg === null) return;
+    const r = presetTargets(preset, {
+      bmr,
+      tdee: tdee(bmr, activity),
+      weightKg: latestKg,
+      bodyFatPct: bf !== null && !Number.isNaN(bf) ? bf : null,
+    });
+    setKcal(String(r.kcal));
+    setProtein(String(r.proteinG));
+    setFat(String(r.fatG));
+    setCarbs(String(r.carbsG));
+    setGoal(r.goalLabel);
+    setPresetNotes(r.notes);
+    setMsg({ section: "targets", text: "Filled in. Review the numbers, then tap Save targets.", ok: true });
   }
 
   async function saveTargets() {
@@ -481,6 +502,32 @@ export default function ProfileEditor(props: {
       <div className={card}>
         <h2 className="font-semibold">Daily targets</h2>
         <p className="mt-1 text-xs text-stone-500">Everyone in the household can see targets. Only you can change yours.</p>
+
+        <div className="mt-3 rounded-lg bg-brand-soft p-3">
+          <label className={label}>
+            Start from a preset
+            <select className={input} value={preset} disabled={!presetReady} onChange={(e) => setPreset(e.target.value as TargetPreset)}>
+              {(Object.keys(PRESET_LABELS) as TargetPreset[]).map((p) => (
+                <option key={p} value={p}>{PRESET_LABELS[p]}</option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className={`${button} mt-2`} disabled={!presetReady} onClick={applyPreset}>
+            Fill in targets
+          </button>
+          <p className="mt-2 text-xs text-stone-600">
+            {isMinor
+              ? "Presets are for adults only."
+              : !presetReady
+                ? "Save your stats and add a weight first. Presets need your BMR and weight."
+                : `Uses your BMR, TDEE at "${activity}" activity, and latest weight. Not for pregnancy or breastfeeding.`}
+          </p>
+          {presetNotes.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-xs text-stone-600">
+              {presetNotes.map((n) => <li key={n}>{n}</li>)}
+            </ul>
+          )}
+        </div>
         <div className="mt-3 grid grid-cols-2 gap-3">
           <label className={`${label} col-span-2`}>
             Calories

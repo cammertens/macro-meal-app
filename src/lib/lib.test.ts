@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   mifflinStJeor, harrisBenedictRevised, katchMcArdle, calculateBmr, tdee,
-  ageOn, targetBelowBmr, remainingCarbsG, workoutKcal,
+  ageOn, targetBelowBmr, remainingCarbsG, workoutKcal, presetTargets,
 } from "./calc.ts";
 import {
   parseUnit, parseQuantity, toGrams, densityFromPortions, formatMass, G_PER_LB,
@@ -147,4 +147,36 @@ test("height and weight round-trip through what the database stores", () => {
 test("local date uses the device's calendar day, not UTC", () => {
   assert.equal(localDateString(new Date(2026, 11, 6, 21, 30)), "2026-12-06");
   assert.equal(localDateString(new Date(2026, 0, 5, 0, 1)), "2026-01-05");
+});
+
+// ---------- target presets (made-up example person, not real stats) ----------
+test("presets: maintain, gain, loss, caps and floors", () => {
+  const base = { bmr: 1700, tdee: 2400, weightKg: 80 };
+  const m = presetTargets("maintain", base);
+  assert.equal(m.kcal, 2400);
+  assert.equal(m.proteinG, 128);            // 1.6 g/kg
+  assert.equal(m.fatG, 80);                 // 30% of 2400 / 9
+  assert.equal(m.carbsG, Math.round((2400 - 128 * 4 - 80 * 9) / 4));
+
+  const g = presetTargets("gain_lean", base);
+  assert.equal(g.kcal, 2640);               // +10%
+
+  // 0.5% of 80 kg = 0.4 kg = 0.88 lb/week -> 441 kcal/day deficit
+  const s = presetTargets("lose_slow", base);
+  assert.equal(s.kcal, Math.round((2400 - (0.4 / 0.45359237) * 3500 / 7) / 10) * 10);
+  assert.equal(s.proteinG, 160);            // 2.0 g/kg when losing
+
+  // heavy person: 1% would be > 2 lb/week, so it's capped at 1000 kcal/day
+  const heavy = presetTargets("lose_fast", { bmr: 2000, tdee: 3400, weightKg: 150 });
+  assert.equal(heavy.kcal, 2400);
+  assert.ok(heavy.notes.some((n) => n.includes("Capped")));
+
+  // small person: a fast loss would go under BMR, so it stops at BMR
+  const small = presetTargets("lose_fast", { bmr: 1300, tdee: 1600, weightKg: 55 });
+  assert.equal(small.kcal, 1300);
+  assert.ok(small.notes.some((n) => n.includes("BMR")));
+
+  // body fat known while losing -> 2.3 g/kg of lean mass
+  const lean = presetTargets("lose_standard", { ...base, bodyFatPct: 25 });
+  assert.equal(lean.proteinG, Math.round(2.3 * 60));
 });
