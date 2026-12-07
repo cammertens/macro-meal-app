@@ -419,6 +419,21 @@ select t_assert((select count(*) from meal_plan_entries where plan_date between 
 delete from saved_meals where id = pg_temp.v('meal');
 select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-02') = 4, 'deleting a meal keeps what was planned');
 
+-- ---------- grocery trips ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into grocery_trips (household_id, start_date, end_date) select private.my_household_id(), '2027-01-04', '2027-01-07';
+select t_assert((select count(*) from grocery_trips) = 1, 'member records a trip');
+select t_expect_error($$insert into grocery_trips (household_id, start_date, end_date) select private.my_household_id(), '2027-01-07', '2027-01-04'$$, 'trip cannot end before it starts');
+insert into grocery_checks (household_id, list_start, food_id, status, needed)
+select private.my_household_id(), '2027-01-08', id, 'have', 500 from foods where name = 'Pasta, dry';
+select t_assert((select needed from grocery_checks where list_start = '2027-01-08') = 500, 'check remembers the amount');
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_assert((select count(*) from grocery_trips) = 0, 'another household sees no trips');
+select t_expect_error($$insert into grocery_trips (household_id, start_date, end_date) select v::uuid, '2027-01-04', '2027-01-07' from t_vars where k = 'hA'$$, 'cannot record a trip for another household');
+delete from grocery_trips;
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select count(*) from grocery_trips) = 1, 'outsider cannot delete a trip');
+
 -- ---------- Regenerating the code locks out the old one ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 select regenerate_invite_code();
