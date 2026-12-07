@@ -51,7 +51,7 @@ export function buildDayPrompt(args: {
     "You fill the empty meal times of one day for a home meal plan. Use ONLY items from the list, by id.",
     `Fill these meal times: ${args.slots.join(", ")}.`,
     args.planned.length ? `Already planned that day: ${stripNames(args.planned.join(", "), args.names)}.` : "",
-    args.needs.length ? `The rest of the day should be: ${args.needs.join(", ")}.` : "",
+    args.needs.length ? `This matters: the food you add should be ${args.needs.join(", ")}. Compare protein_g and fat_g, and choose the leanest dinner and sides that fit the wishes.` : "",
     "Give 1 to 3 items per meal time that people would really eat together. Never serve a cooking ingredient on its own (oil, mayonnaise, sauce, seasoning, flour, raw meat). A snack is a small ready-to-eat item, never a dinner dish. Do not give two forms of the same food in one meal time.",
     'Reply with JSON only: {"picks":[{"slot":"Lunch","ids":["o1","o2"]}],"note":"one short sentence"}',
     `Items: ${JSON.stringify(list)}`,
@@ -88,8 +88,9 @@ export function parseDayReply(text: string, options: DayOption[], slots: string[
 /** Plain-words hint for the AI about what is still needed. */
 export function needsOf(left: { kcal: number; protein?: number; fat?: number }): string[] {
   const needs: string[] = [];
-  if (left.protein !== undefined && left.protein > 40) needs.push("high in protein");
-  if (left.fat !== undefined && left.fat < 20) needs.push("very low in fat");
+  const share = (grams: number, kcalPerGram: number) => (grams * kcalPerGram) / Math.max(left.kcal, 1);
+  if (left.protein !== undefined && left.protein > 20 && share(left.protein, 4) > 0.25) needs.push("high in protein");
+  if (left.fat !== undefined && (left.fat < 20 || share(left.fat, 9) < 0.25)) needs.push("very low in fat");
   if (left.kcal < 500) needs.push("light");
   return needs;
 }

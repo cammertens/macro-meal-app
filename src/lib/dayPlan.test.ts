@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { offerFor } from "./dayOptions.ts";
-import { buildDayPrompt, fitDay, parseDayReply, type DayOption, type Offer } from "./dayPlan.ts";
+import { buildDayPrompt, fitDay, needsOf, parseDayReply, type DayOption, type Offer } from "./dayPlan.ts";
 
 // Invented numbers.
 const m = (kcal: number, protein: number, fat: number, carbs: number) => ({ kcal, protein, fat, carbs });
@@ -13,6 +13,11 @@ const options: DayOption[] = [
 test("the day prompt carries no names", () => {
   const p = buildDayPrompt({ request: "Alex wants eggs", slots: ["Lunch"], planned: ["Alex's tacos"], needs: [], options, names: ["Alex"] });
   assert.doesNotMatch(p, /alex/i);
+});
+
+test("an empty low-fat day tells the AI so", () => {
+  assert.deepEqual(needsOf({ kcal: 2000, protein: 160, fat: 40 }), ["high in protein", "very low in fat"]);
+  assert.deepEqual(needsOf({ kcal: 2000, protein: 80, fat: 80 }), []);
 });
 
 test("made-up items and meal times are dropped", () => {
