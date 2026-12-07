@@ -1,0 +1,131 @@
+// Run: npm test   (uses Node's built-in test runner; no extra packages)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  mifflinStJeor, harrisBenedictRevised, katchMcArdle, calculateBmr, tdee,
+  ageOn, targetBelowBmr, remainingCarbsG, workoutKcal,
+} from "./calc.ts";
+import { parseUnit, parseQuantity, toGrams, densityFromPortions, formatMass, G_PER_LB } from "./units.ts";
+import { solvePortions, checkDay } from "./solver.ts";
+
+const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
+
+// ---------- calculators (hand-worked from the published formulas) ----------
+test("Mifflin-St Jeor", () => {
+  // 10*80 + 6.25*180 - 5*30 + 5 = 800 + 1125 - 150 + 5
+  near(mifflinStJeor("male", 80, 180, 30), 1780);
+  // 10*60 + 6.25*165 - 5*30 - 161 = 600 + 1031.25 - 150 - 161
+  near(mifflinStJeor("female", 60, 165, 30), 1320.25);
+});
+
+test("Revised Harris-Benedict", () => {
+  near(harrisBenedictRevised("male", 80, 180, 30), 88.362 + 13.397 * 80 + 4.799 * 180 - 5.677 * 30);
+  near(harrisBenedictRevised("female", 60, 165, 30), 447.593 + 9.247 * 60 + 3.098 * 165 - 4.33 * 30);
+});
+
+test("Katch-McArdle", () => {
+  near(katchMcArdle(80, 20), 370 + 21.6 * 64); // lean mass 64 kg
+});
+
+test("calculateBmr reports what's missing instead of guessing", () => {
+  const r = calculateBmr({ method: "mifflin", weightKg: 80, heightCm: 180 });
+  assert.equal(r.bmr, null);
+  assert.deepEqual((r as { missing: string[] }).missing, ["formula sex", "age"]);
+  assert.equal(calculateBmr({ method: "manual", manualBmrKcal: 1650 }).bmr, 1650);
+  assert.equal(calculateBmr({ method: "katch_mcardle", weightKg: 80 }).bmr, null);
+});
+
+test("TDEE, age, warnings, carbs, workouts", () => {
+  near(tdee(1780, "sedentary"), 2136);
+  assert.equal(ageOn("1990-06-15", "2026-06-14"), 35);
+  assert.equal(ageOn("1990-06-15", "2026-06-15"), 36);
+  assert.equal(targetBelowBmr(1500, 1780), true);
+  assert.equal(targetBelowBmr(2000, 1780), false);
+  assert.equal(targetBelowBmr(null, 1780), false);
+  // 2000 kcal, 150 g protein, 50 g fat -> (2000 - 600 - 450) / 4 = 237.5 g carbs
+  near(remainingCarbsG(2000, 150, 50), 237.5);
+  near(workoutKcal(3.5, 90, 60), 315);
+});
+
+// ---------- units ----------
+test("unit parsing", () => {
+  assert.equal(parseUnit("Tablespoons"), "tbsp");
+  assert.equal(parseUnit("T"), "tbsp");
+  assert.equal(parseUnit("t"), "tsp");
+  assert.equal(parseUnit("lbs."), "lb");
+  assert.equal(parseUnit("pinch"), null);
+  assert.equal(parseQuantity("1 1/2"), 1.5);
+  assert.equal(parseQuantity("½"), 0.5);
+  assert.equal(parseQuantity("2½"), 2.5);
+  assert.equal(parseQuantity("a few"), null);
+});
+
+test("grams conversion", () => {
+  near(toGrams(1, "lb")!, 453.59);
+  near(toGrams(12, "oz")!, 340.19);
+  assert.equal(toGrams(1, "cup"), null); // no density -> unknown, not guessed
+  const flour = densityFromPortions([{ label: "1 bag", grams: 2268 }, { label: "1 cup", grams: 125 }]);
+  near(toGrams(2, "cup", flour)!, 250);
+  near(toGrams(1, "tbsp", flour)!, 125 / 16, 0.01);
+});
+
+test("display", () => {
+  assert.equal(formatMass(340.19, "us"), "12 oz");
+  assert.equal(formatMass(G_PER_LB * 2.75, "us"), "2.75 lb"); // 12 + 16 + 16 oz
+  assert.equal(formatMass(1250, "metric"), "1.25 kg");
+});
+
+// ---------- solver ----------
+const pasta = { kcal: 551, protein: 47.3, fat: 7.6, carbs: 75 };
+const sandwich = { kcal: 420, protein: 30, fat: 14, carbs: 40 };
+const chips = { kcal: 160, protein: 2, fat: 10, carbs: 15 };
+
+test("solver hits a reachable target within tolerance", () => {
+  // 2 pasta + 1.5 sandwich + 1 chips = 1102 + 630 + 160 = 1892 kcal
+  const target = { kcal: 1892, protein: 141.6, fat: 46.2 };
+  const r = solvePortions(
+    [{ id: "pasta", perUnit: pasta }, { id: "sandwich", perUnit: sandwich }, { id: "chips", perUnit: chips }],
+    target,
+  );
+  assert.equal(r.method, "exhaustive");
+  assert.ok(r.ok, JSON.stringify(r));
+  for (const m of Object.values(r.multipliers)) near((m * 4) % 1, 0, 1e-9); // 0.25 steps
+});
+
+test("solver respects locked portions", () => {
+  const r = solvePortions(
+    [{ id: "pasta", perUnit: pasta }, { id: "chips", perUnit: chips, locked: 1 }],
+    { kcal: 1400 },
+  );
+  assert.equal(r.multipliers.chips, 1);
+});
+
+test("solver reports failure honestly when target is unreachable", () => {
+  const r = solvePortions([{ id: "chips", perUnit: chips, max: 2 }], { kcal: 2000, protein: 150 });
+  assert.equal(r.ok, false);
+  assert.equal(r.multipliers.chips, 2);
+  assert.equal(r.within.protein, false);
+});
+
+test("two people, same recipe, different multipliers", () => {
+  const cam = solvePortions([{ id: "pasta", perUnit: pasta }], { kcal: 826 });
+  const wife = solvePortions([{ id: "pasta", perUnit: pasta }], { kcal: 551 });
+  assert.equal(cam.multipliers.pasta, 1.5);
+  assert.equal(wife.multipliers.pasta, 1);
+});
+
+test("large plans fall back to descent and still converge", () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({ id: `i${i}`, perUnit: i % 2 ? sandwich : chips }));
+  // reachable: sandwiches x1.25, chips x0.75
+  const r = solvePortions(items, { kcal: 2580, protein: 156, fat: 100 });
+  assert.equal(r.method, "descent");
+  assert.ok(r.ok, JSON.stringify(r.delta));
+});
+
+test("checkDay catches AI arithmetic", () => {
+  // AI claims this day is 2000 kcal; it's really 1892.
+  const c = checkDay({ kcal: 1892, protein: 150, fat: 50, carbs: 200 }, { kcal: 2000, protein: 150, fat: 50 });
+  assert.equal(c.within.kcal, false); // band is +/-100
+  assert.equal(c.within.protein, true);
+  assert.equal(c.ok, false);
+});

@@ -1,0 +1,110 @@
+// Storage is always grams. These helpers convert for display and input.
+// Mass units convert exactly. Volume units (cup, tbsp...) only convert to
+// grams through a food's own portion (e.g. "1 cup" = 128 g of flour),
+// because a cup of flour and a cup of honey weigh very different amounts.
+
+export type UnitSystem = "us" | "metric";
+
+export const G_PER_OZ = 28.349523125;
+export const G_PER_LB = 453.59237;
+
+export const ML_PER: Record<VolumeUnit, number> = {
+  ml: 1,
+  l: 1000,
+  tsp: 4.92892159375,
+  tbsp: 14.78676478125,
+  fl_oz: 29.5735295625,
+  cup: 236.5882365,
+};
+
+export type MassUnit = "g" | "kg" | "oz" | "lb";
+export type VolumeUnit = "ml" | "l" | "tsp" | "tbsp" | "fl_oz" | "cup";
+export type Unit = MassUnit | VolumeUnit;
+
+const MASS_G: Record<MassUnit, number> = { g: 1, kg: 1000, oz: G_PER_OZ, lb: G_PER_LB };
+
+const ALIASES: Record<string, Unit> = {
+  g: "g", gram: "g", grams: "g", gr: "g",
+  kg: "kg", kilogram: "kg", kilograms: "kg",
+  oz: "oz", ounce: "oz", ounces: "oz",
+  lb: "lb", lbs: "lb", pound: "lb", pounds: "lb",
+  ml: "ml", milliliter: "ml", milliliters: "ml", millilitre: "ml",
+  l: "l", liter: "l", liters: "l", litre: "l",
+  tsp: "tsp", teaspoon: "tsp", teaspoons: "tsp", t: "tsp",
+  tbsp: "tbsp", tablespoon: "tbsp", tablespoons: "tbsp", tbs: "tbsp", T: "tbsp",
+  "fl oz": "fl_oz", "fl. oz": "fl_oz", fl_oz: "fl_oz", "fluid ounce": "fl_oz", "fluid ounces": "fl_oz",
+  cup: "cup", cups: "cup", c: "cup",
+};
+
+/** Normalise a unit word from a recipe ("Tablespoons" -> "tbsp"). Null if unknown. */
+export function parseUnit(raw: string): Unit | null {
+  const s = raw.trim().replace(/\.$/, "");
+  if (s === "T") return "tbsp"; // capital T is tablespoon by convention
+  return ALIASES[s.toLowerCase()] ?? null;
+}
+
+export function isMass(u: Unit): u is MassUnit {
+  return u in MASS_G;
+}
+
+/** A food's named portion, as stored in food_portions. */
+export interface Portion {
+  label: string; // e.g. "1 cup", "1 tbsp", "1 bag"
+  grams: number;
+}
+
+/** Grams per ml for a food, derived from any volume portion it has. */
+export function densityFromPortions(portions: Portion[]): number | null {
+  for (const p of portions) {
+    const m = p.label.trim().match(/^([\d.\/]+)\s+(.+)$/);
+    if (!m) continue;
+    const qty = parseQuantity(m[1]);
+    const unit = parseUnit(m[2]);
+    if (qty && unit && !isMass(unit)) return p.grams / (qty * ML_PER[unit]);
+  }
+  return null;
+}
+
+/**
+ * Convert an amount to grams. Mass always works. Volume needs a density
+ * (from densityFromPortions); returns null when we can't know.
+ */
+export function toGrams(amount: number, unit: Unit, gramsPerMl?: number | null): number | null {
+  if (isMass(unit)) return amount * MASS_G[unit];
+  if (!gramsPerMl) return null;
+  return amount * ML_PER[unit] * gramsPerMl;
+}
+
+/** Parse "1", "1.5", "1/2", "1 1/2", "½" into a number. */
+export function parseQuantity(raw: string): number | null {
+  const s = raw
+    .trim()
+    .replace("½", " 1/2").replace("¼", " 1/4").replace("¾", " 3/4")
+    .replace("⅓", " 1/3").replace("⅔", " 2/3").replace("⅛", " 1/8")
+    .trim();
+  if (!s) return null;
+  let total = 0;
+  for (const part of s.split(/\s+/)) {
+    if (/^\d+(\.\d+)?$/.test(part)) total += Number(part);
+    else if (/^\d+\/\d+$/.test(part)) {
+      const [n, d] = part.split("/").map(Number);
+      if (d === 0) return null;
+      total += n / d;
+    } else return null;
+  }
+  return total > 0 ? total : null;
+}
+
+/** Display a gram amount as a shopper would read it. */
+export function formatMass(grams: number, system: UnitSystem): string {
+  if (system === "metric") {
+    return grams >= 1000 ? `${round(grams / 1000, 2)} kg` : `${round(grams, grams < 10 ? 1 : 0)} g`;
+  }
+  if (grams >= G_PER_LB) return `${round(grams / G_PER_LB, 2)} lb`;
+  return `${round(grams / G_PER_OZ, 1)} oz`;
+}
+
+function round(n: number, places: number): number {
+  const f = 10 ** places;
+  return Math.round(n * f) / f;
+}

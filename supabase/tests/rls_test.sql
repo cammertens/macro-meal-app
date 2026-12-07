@@ -1,0 +1,243 @@
+-- Row-level security and RPC tests. Run on a throwaway local Postgres:
+--   psql -v ON_ERROR_STOP=1 -f local_supabase_stub.sql
+--   psql -v ON_ERROR_STOP=1 -f ../migrations/20261207000000_init.sql
+--   psql -v ON_ERROR_STOP=1 -f rls_test.sql
+-- Every check raises an exception on failure; the last line prints ALL PASSED.
+
+\set ON_ERROR_STOP 1
+
+-- Four logins: Cam + wife (household A), Eve (household B), Nobody (no household).
+insert into auth.users (id, email) values
+  ('00000000-0000-0000-0000-00000000000a', 'cam@example.com'),
+  ('00000000-0000-0000-0000-00000000000b', 'wife@example.com'),
+  ('00000000-0000-0000-0000-00000000000e', 'eve@example.com'),
+  ('00000000-0000-0000-0000-00000000000f', 'nobody@example.com');
+
+create or replace function public.t_as(uid text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', uid, false);
+end $$;
+grant execute on function public.t_as(text) to authenticated;
+
+create or replace function public.t_expect_error(sql text, label text) returns void language plpgsql as $$
+begin
+  begin
+    execute sql;
+  exception when others then
+    raise notice 'ok (blocked): % -> %', label, sqlerrm;
+    return;
+  end;
+  raise exception 'FAIL: expected error for %', label;
+end $$;
+grant execute on function public.t_expect_error(text, text) to authenticated;
+
+create or replace function public.t_assert(cond boolean, label text) returns void language plpgsql as $$
+begin
+  if cond is not true then raise exception 'FAIL: %', label; end if;
+  raise notice 'ok: %', label;
+end $$;
+grant execute on function public.t_assert(boolean, text) to authenticated;
+
+create table public.t_vars (k text primary key, v text);
+grant all on public.t_vars to authenticated;
+alter table public.t_vars disable row level security;
+
+set role authenticated;
+
+-- ---------- anonymous / no-household users see nothing ----------
+select t_as('00000000-0000-0000-0000-00000000000f');
+select t_assert((select count(*) from activity_presets) = 34, 'presets readable by any login (34 rows)');
+select t_assert((select count(*) from households) = 0, 'no household -> sees no households');
+
+-- ---------- Cam creates household A ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into t_vars select 'hA', create_household('Mertens Kitchen', 'Cam');
+select t_expect_error($$select create_household('Second', 'Cam')$$, 'cannot create a second household');
+select t_assert((select count(*) from meal_slots) = 4, 'default meal slots seeded');
+select t_assert((select role from members where user_id = auth.uid()) = 'owner', 'creator is owner');
+insert into t_vars select 'codeA', invite_code from households;
+select t_assert((select invite_code ~ '^[A-HJKMNP-Z2-9]{8}$' from households), 'invite code format');
+
+-- ---------- Wife joins with the code (messy formatting accepted) ----------
+select t_as('00000000-0000-0000-0000-00000000000b');
+select t_expect_error($$select join_household('WRONGCOD', 'Wife')$$, 'bad invite code');
+select join_household(lower(substr(v,1,4)) || '-' || substr(v,5), 'Wife') from t_vars where k = 'codeA';
+select t_assert((select count(*) from members) = 2, 'wife sees both members');
+
+-- ---------- Eve creates household B and adds data ----------
+select t_as('00000000-0000-0000-0000-00000000000e');
+insert into t_vars select 'hB', create_household('Eve House', 'Eve');
+insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g)
+select v::uuid, 'Eve secret food', 'manual', 100, 10, 1, 10 from t_vars where k = 'hB';
+insert into t_vars select 'eveFood', id from foods;
+insert into t_vars select 'eveMember', id from members;
+
+-- ---------- Cam: isolation from household B ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select count(*) from households) = 1, 'Cam sees only his household');
+select t_assert((select count(*) from foods) = 0, 'Cam cannot see Eve foods');
+select t_assert((select count(*) from members) = 2, 'Cam cannot see Eve member');
+select t_expect_error($$insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g)
+  select v::uuid, 'Planted', 'manual', 1,1,1,1 from t_vars where k = 'hB'$$, 'insert into another household');
+update foods set name = 'hacked' where id = (select v::uuid from t_vars where k = 'eveFood');
+update members set target_kcal = 1 where id = (select v::uuid from t_vars where k = 'eveMember');
+select t_expect_error($$update households set invite_code = 'AAAAAAAA'$$, 'cannot set invite code directly');
+select t_expect_error($$update members set role = 'owner' where user_id = '00000000-0000-0000-0000-00000000000b'$$, 'cannot change role');
+select t_expect_error($$update members set user_id = null where user_id = '00000000-0000-0000-0000-00000000000b'$$, 'cannot detach a login');
+select t_expect_error($$update members set household_id = (select v::uuid from t_vars where k='hB')$$, 'cannot move member to another household');
+select t_expect_error($$insert into households (name, invite_code) values ('x','ZZZZZZZZ')$$, 'cannot insert households directly');
+delete from members where user_id = '00000000-0000-0000-0000-00000000000b';
+select t_assert((select count(*) from members) = 2, 'login members cannot be deleted from app');
+
+-- ---------- Cam: profile-only member + cap at 8 ----------
+insert into members (household_id, display_name) select v::uuid, 'Kid' from t_vars where k = 'hA';
+select t_expect_error($$insert into members (household_id, display_name, user_id)
+  select v::uuid, 'Fake', '00000000-0000-0000-0000-00000000000f' from t_vars where k = 'hA'$$, 'cannot attach a login via insert');
+insert into members (household_id, display_name) select v::uuid, 'P' || g from t_vars, generate_series(4, 8) g where k = 'hA';
+select t_assert((select count(*) from members) = 8, 'household now has 8');
+select t_expect_error($$insert into members (household_id, display_name) select v::uuid, 'Ninth' from t_vars where k = 'hA'$$, 'ninth member blocked');
+delete from members where display_name like 'P%';
+select t_assert((select count(*) from members) = 3, 'profile-only members deletable');
+
+-- ---------- Target history: wife edits Cam's targets ----------
+select t_as('00000000-0000-0000-0000-00000000000b');
+update members set target_kcal = 2200, target_protein_g = 180 where display_name = 'Cam';
+update members set target_kcal = 2100 where display_name = 'Cam';
+select t_assert((select count(*) from target_history where field = 'target_kcal') = 2, 'two kcal changes logged');
+select t_assert((select old_value from target_history where field = 'target_kcal' order by id desc limit 1) = '2200', 'previous value kept');
+select t_assert((select changed_by from target_history order by id desc limit 1) = '00000000-0000-0000-0000-00000000000b', 'changer recorded');
+select t_expect_error($$insert into target_history (household_id, member_id, field) select household_id, id, 'x' from members limit 1$$, 'history is read-only');
+select t_expect_error($$delete from target_history$$, 'history cannot be deleted');
+
+-- ---------- Foods, recipe, nutrition view ----------
+insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, aisle, package_grams, package_label)
+select v::uuid, 'Pasta, dry', 'manual', 371, 13, 1.5, 75, 'pantry', 453.6, '1 lb box' from t_vars where k = 'hA';
+insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, aisle, package_grams, package_label)
+select v::uuid, 'Chicken breast, raw', 'manual', 120, 22.5, 2.6, 0, 'meat_seafood', 680, '1.5 lb pack' from t_vars where k = 'hA';
+insert into foods (household_id, name, brand, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, aisle)
+select v::uuid, 'Flamin Hot Cheetos', 'Cheetos', 'manual', 570, 5, 37, 54, 'snacks' from t_vars where k = 'hA';
+select t_expect_error($$insert into foods (household_id, name, brand, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g)
+  select v::uuid, 'flamin hot cheetos', 'CHEETOS', 'manual', 1,1,1,1 from t_vars where k = 'hA'$$, 'duplicate food name blocked (case-insensitive)');
+select t_expect_error($$insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g)
+  select v::uuid, 'Impossible', 'manual', 100, 60, 30, 30 from t_vars where k = 'hA'$$, 'macros over 100 g per 100 g blocked');
+select t_assert((select created_by from foods where name = 'Pasta, dry') = '00000000-0000-0000-0000-00000000000b', 'created_by filled from login');
+
+insert into food_portions (household_id, food_id, label, grams, source, is_default)
+select household_id, id, '1 bag', 28.35, 'manual', true from foods where name = 'Flamin Hot Cheetos';
+select t_expect_error($$insert into food_portions (household_id, food_id, label, grams, source, is_default)
+  select household_id, id, '2 bags', 56.7, 'manual', true from foods where name = 'Flamin Hot Cheetos'$$, 'only one default serving');
+select t_expect_error($$insert into food_portions (household_id, food_id, label, grams, source, is_default, confirmed)
+  select household_id, id, 'AI guess', 30, 'ai', true, false from foods where name = 'Flamin Hot Cheetos'$$, 'unconfirmed AI serving cannot be default');
+
+insert into recipes (household_id, title, base_servings, steps)
+select v::uuid, 'Chicken pasta', 4, array['Boil pasta', 'Cook chicken', 'Combine'] from t_vars where k = 'hA';
+insert into recipe_ingredients (household_id, recipe_id, food_id, position, amount_grams)
+select r.household_id, r.id, f.id, 0, 400 from recipes r, foods f where f.name = 'Pasta, dry';
+insert into recipe_ingredients (household_id, recipe_id, food_id, position, amount_grams)
+select r.household_id, r.id, f.id, 1, 600 from recipes r, foods f where f.name = 'Chicken breast, raw';
+select t_expect_error($$insert into recipe_ingredients (household_id, recipe_id, food_id, position, amount_grams)
+  select r.household_id, r.id, (select v::uuid from t_vars where k='eveFood'), 2, 10 from recipes r$$, 'cannot use another household''s food');
+-- (400*3.71 + 600*1.2) / 4 = (1484 + 720) / 4 = 551
+select t_assert((select serving_kcal from recipe_nutrition) = 551.0, 'recipe per-serving kcal = 551');
+
+-- ---------- Meal plan, eaten snapshot ----------
+insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, recipe_id, servings)
+select m.household_id, m.id, date '2027-01-04', s.id, r.id, 1.5
+  from members m, meal_slots s, recipes r where m.display_name = 'Cam' and s.name = 'Dinner';
+insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, recipe_id, servings)
+select m.household_id, m.id, date '2027-01-04', s.id, r.id, 1
+  from members m, meal_slots s, recipes r where m.display_name = 'Wife' and s.name = 'Dinner';
+insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, food_id, quantity_grams)
+select m.household_id, m.id, date '2027-01-04', s.id, f.id, 28.35
+  from members m, meal_slots s, foods f where m.display_name = 'Wife' and s.name = 'Snack' and f.name = 'Flamin Hot Cheetos';
+select t_expect_error($$insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, recipe_id, food_id, servings)
+  select m.household_id, m.id, date '2027-01-04', s.id, r.id, f.id, 1 from members m, meal_slots s, recipes r, foods f
+  where m.display_name='Cam' and s.name='Lunch' and f.name='Pasta, dry'$$, 'entry must be recipe XOR food');
+select t_expect_error($$update meal_plan_entries set eaten_kcal = 5$$, 'app cannot write eaten snapshot columns');
+
+update meal_plan_entries set eaten_at = now()
+ where member_id = (select id from members where display_name = 'Cam');
+select t_assert((select eaten_kcal from meal_plan_entries where eaten_at is not null) = 826.5, 'eaten snapshot = 1.5 x 551');
+-- Editing the recipe afterwards must not rewrite what was eaten
+update recipe_ingredients set amount_grams = 800 where position = 1;
+select t_assert((select eaten_kcal from meal_plan_entries where eaten_at is not null) = 826.5, 'snapshot unchanged after recipe edit');
+select t_assert((select kcal from meal_plan_nutrition where not is_eaten and member_id = (select id from members where display_name='Wife') and slot_id = (select id from meal_slots where name='Dinner')) = 611.0,
+  'planned (uneaten) entry uses live recipe: (1484+960)/4 = 611');
+update recipe_ingredients set amount_grams = 600 where position = 1;
+
+-- ---------- Repeat for N days ----------
+-- Pre-existing dinner on Wed for Cam (uneaten) and a lunch on Tue.
+insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, food_id, quantity_grams)
+select m.household_id, m.id, date '2027-01-06', s.id, f.id, 200
+  from members m, meal_slots s, foods f where m.display_name = 'Cam' and s.name = 'Dinner' and f.name = 'Chicken breast, raw';
+select t_assert((select count(*) from plan_conflicts(date '2027-01-04', date '2027-01-05', 3)) = 1, 'one conflict (Cam dinner Wed)');
+
+select t_assert(copy_plan_day(date '2027-01-04', date '2027-01-05', 3, 'skip') = 8, 'skip copies 3 entries x 3 days minus 1 skipped');
+select t_assert((select count(*) from meal_plan_entries where plan_date = date '2027-01-06' and food_id is not null and quantity_grams = 200) = 1, 'skip kept existing Wed dinner');
+select t_assert((select count(*) from meal_plan_entries where plan_date > date '2027-01-04' and eaten_at is not null) = 0, 'eaten state not copied');
+
+-- overwrite: replaces Wed dinner; re-copies on top of copies (idempotent per cell)
+select t_assert(copy_plan_day(date '2027-01-04', date '2027-01-05', 3, 'overwrite') = 9, 'overwrite copies all 9');
+select t_assert((select count(*) from meal_plan_entries where plan_date between date '2027-01-05' and date '2027-01-07') = 9, 'no duplicates after overwrite');
+-- overwrite never deletes eaten food
+update meal_plan_entries set eaten_at = now() where plan_date = date '2027-01-05' and member_id = (select id from members where display_name='Wife') and food_id is not null;
+select copy_plan_day(date '2027-01-04', date '2027-01-05', 1, 'overwrite');
+select t_assert((select count(*) from meal_plan_entries where plan_date = date '2027-01-05' and eaten_at is not null) = 1, 'eaten entry survived overwrite');
+select t_expect_error($$select copy_plan_day(date '2027-01-04', date '2027-01-05', 9, 'skip')$$, 'days capped at 7');
+select t_expect_error($$select copy_plan_day(date '2027-01-04', date '2027-01-05', 2, 'merge')$$, 'bad mode rejected');
+
+-- ---------- Grocery list ----------
+-- Mon-Thu (4 days), per day: Cam 1.5 + Wife 1 = 2.5 servings of a 4-serving recipe;
+-- Wed Cam dinner was overwritten so all 4 days are the same.
+-- Pasta: 4 days * 2.5/4 * 400 g = 1000 g -> 3 boxes of 453.6 = 1360.8, leftover 360.8
+select t_assert((select needed_grams from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Pasta, dry') = 1000.0, 'pasta needed 1000 g');
+select t_assert((select packages from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Pasta, dry') = 3, 'pasta rounds up to 3 boxes');
+select t_assert((select leftover_grams from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Pasta, dry') = 360.8, 'pasta leftover 360.8 g');
+select t_assert((select needed_grams from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Flamin Hot Cheetos') = 113.4, 'cheetos 4 bags of grams');
+select t_assert((select packages from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Flamin Hot Cheetos') is null, 'no package size -> no rounding');
+insert into grocery_checks (household_id, list_start, food_id, status)
+select household_id, date '2027-01-04', id, 'bought' from foods where name = 'Pasta, dry';
+select t_assert((select status from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Pasta, dry') = 'bought', 'check-off shows on list');
+
+-- ---------- Workouts ----------
+select t_expect_error($$update activity_presets set met = 99 where id = 1$$, 'presets not editable by app');
+reset role;
+update activity_presets set met = 3.5 where name = 'Weight training (general)';  -- test value only
+set role authenticated;
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into weight_logs (household_id, member_id, logged_on, weight_kg)
+select household_id, id, date '2027-01-01', 90 from members where display_name = 'Cam';
+insert into workouts (household_id, member_id, performed_on, preset_id, minutes)
+select m.household_id, m.id, date '2027-01-04', p.id, 60 from members m, activity_presets p
+ where m.display_name = 'Cam' and p.name = 'Weight training (general)';
+select t_assert((select kcal_burned from workouts) = 315.0, 'burn = 3.5 MET x 90 kg x 1 h');
+insert into workouts (household_id, member_id, performed_on, preset_id, minutes)
+select m.household_id, m.id, date '2027-01-04', p.id, 30 from members m, activity_presets p
+ where m.display_name = 'Cam' and p.name = 'Running';
+select t_assert((select kcal_burned from workouts where minutes = 30) is null, 'no MET yet -> burn left empty, not guessed');
+select t_expect_error($$insert into workouts (household_id, member_id, preset_id, minutes, kcal_burned)
+  select household_id, id, 1, 10, 9999 from members where display_name='Cam'$$, 'app cannot write kcal_burned');
+
+-- ---------- Eve still sees only her own data ----------
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_assert((select count(*) from foods) = 1 and (select name from foods) = 'Eve secret food', 'Eve data untouched by Cam');
+select t_assert((select target_kcal from members) is null, 'Eve targets untouched by Cam');
+select t_assert((select count(*) from meal_plan_entries) = 0 and (select count(*) from target_history) = 0, 'Eve sees none of A''s plan or history');
+select t_assert((select count(*) from grocery_needs(date '2027-01-01', date '2027-01-31')) = 0, 'Eve grocery list empty');
+select t_assert((select count(*) from plan_conflicts(date '2027-01-04', date '2027-01-05', 3)) = 0, 'Eve sees no conflicts in A');
+select t_assert(copy_plan_day(date '2027-01-04', date '2027-01-05', 3, 'overwrite') = 0, 'Eve cannot copy A''s day');
+
+-- ---------- Regenerating the code locks out the old one ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+select regenerate_invite_code();
+select t_as('00000000-0000-0000-0000-00000000000f');
+select t_expect_error($$select join_household(v, 'Late') from t_vars where k = 'codeA'$$, 'old invite code no longer works');
+
+-- ---------- anon role gets nothing ----------
+reset role;
+set role anon;
+select t_expect_error($$select count(*) from foods$$, 'anon cannot read foods');
+select t_expect_error($$select create_household('x','y')$$, 'anon cannot call RPCs');
+reset role;
+
+select 'ALL PASSED' as result;
