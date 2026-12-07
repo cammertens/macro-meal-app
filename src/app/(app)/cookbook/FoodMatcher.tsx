@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ui } from "@/lib/forms";
 import { USDA_CREDIT, type ParsedUsdaFood, type UsdaSearchHit } from "@/lib/usda";
 import { defaultPackage } from "@/lib/packages";
-import type { Portion } from "@/lib/units";
+import type { Measure, Portion } from "@/lib/units";
 import { saveNewFood } from "./foods/saveFood";
 
 export interface MyFood {
@@ -15,6 +15,7 @@ export interface MyFood {
   archived: boolean;
   restaurant?: boolean;
   portions: Portion[];
+  measure?: Measure;
 }
 
 // ---------------------------------------------------------------------
@@ -72,7 +73,7 @@ export default function FoodMatcher(props: {
       }
       const servingIdx = food.portions.findIndex((p) => p.isServing);
       const defaultIdx = servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1;
-      const pkg = defaultPackage(food.aisleGuess, food.portions);
+      const pkg = defaultPackage(food.aisleGuess, food.portions, food.measure);
       const r = await saveNewFood({
         householdId: props.householdId,
         name: food.name,
@@ -80,6 +81,7 @@ export default function FoodMatcher(props: {
         source: "usda",
         fdcId: food.fdcId,
         per100: food.per100,
+        measure: food.measure,
         aisle: food.aisleGuess,
         packageGrams: pkg?.grams ?? null,
         packageLabel: pkg?.label ?? null,
@@ -141,7 +143,7 @@ export default function FoodMatcher(props: {
               <button type="button" className="w-full py-2 text-left" disabled={busy} onClick={() => pick(h.fdcId)}>
                 <span className="block text-sm font-medium">{h.name}</span>
                 <span className="block text-xs text-stone-500">
-                  {h.brand ? `${h.brand} · ` : ""}per 100 g: {h.kcal ?? "?"} kcal · P {h.protein ?? "?"} · F {h.fat ?? "?"} · C {h.carbs ?? "?"}
+                  {h.brand ? `${h.brand} · ` : ""}per 100 {h.measure === "ml" ? "mL" : "g"}: {h.kcal ?? "?"} kcal · P {h.protein ?? "?"} · F {h.fat ?? "?"} · C {h.carbs ?? "?"}
                 </span>
               </button>
             </li>

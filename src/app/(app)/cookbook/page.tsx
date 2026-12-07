@@ -83,7 +83,7 @@ async function Foods() {
   const [{ data: foods }, { data: defaults }] = await Promise.all([
     supabase
       .from("foods")
-      .select("id, name, brand, aisle, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, grocery_exclude, archived")
+      .select("id, name, brand, aisle, measure, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, grocery_exclude, archived")
       .order("name"),
     supabase.from("food_portions").select("food_id, label, grams").eq("is_default", true),
   ]);
@@ -95,6 +95,7 @@ async function Foods() {
     name: f.name,
     brand: f.brand,
     aisle: f.aisle,
+    measure: f.measure,
     restaurant: f.grocery_exclude,
     archived: f.archived,
     per100: {

@@ -14,6 +14,7 @@ export interface FoodRow {
   brand: string | null;
   source: "usda" | "ai" | "manual";
   fdcId: number | null;
+  measure: "g" | "ml";
   per100: Per100;
   aisle: Aisle;
   packageGrams: number | null;
@@ -34,6 +35,7 @@ type Msg = { section: string; text: string; ok: boolean } | null;
 
 export default function FoodEditor({ food, portions, householdId }: { food: FoodRow; portions: PortionRow[]; householdId: string }) {
   const router = useRouter();
+  const u = food.measure === "ml" ? "mL" : "g";
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const done = (section: string, error: { message: string } | null, okText = "Saved.") => {
@@ -51,6 +53,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
   const [restaurant, setRestaurant] = useState(food.groceryExclude);
   const pkg = usePackage({
     aisle,
+    measure: food.measure,
     portions: portions.map((p) => ({ label: p.label, grams: p.grams })),
     initial: { grams: food.packageGrams, label: food.packageLabel },
   });
@@ -85,7 +88,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
       return setMsg({ section: "nutrition", text: "Fill in calories, protein, fat and carbs.", ok: false });
     const fb = num(fiber);
     const p: Per100 = { kcal: v.kcal!, protein: v.protein!, fat: v.fat!, carbs: v.carbs!, fiber: fb !== null && !Number.isNaN(fb) ? fb : null };
-    const problems = per100Problems(p);
+    const problems = per100Problems(p, food.measure);
     if (problems.length) return setMsg({ section: "nutrition", text: problems.join(" "), ok: false });
     setBusy("nutrition");
     const { error } = await createClient()
@@ -110,7 +113,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
   async function addPortion() {
     const g = num(newGrams);
     if (!newLabel.trim()) return setMsg({ section: "portions", text: "Name it, e.g. \"1 cup\" or \"1 bag\".", ok: false });
-    if (g === null || Number.isNaN(g) || g <= 0) return setMsg({ section: "portions", text: "Enter how many grams it weighs.", ok: false });
+    if (g === null || Number.isNaN(g) || g <= 0) return setMsg({ section: "portions", text: `Enter its size in ${u}.`, ok: false });
     setBusy("portions");
     const { error } = await createClient().from("food_portions").insert({
       household_id: householdId,
@@ -185,7 +188,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
         </p>
         {def && (
           <p className="mt-1 text-sm">
-            {def.label} ({def.grams} g): {macrosFor(food.per100, def.grams).kcal} kcal · P {macrosFor(food.per100, def.grams).protein} · F{" "}
+            {def.label} ({def.grams} {u}): {macrosFor(food.per100, def.grams).kcal} kcal · P {macrosFor(food.per100, def.grams).protein} · F{" "}
             {macrosFor(food.per100, def.grams).fat} · C {macrosFor(food.per100, def.grams).carbs}
           </p>
         )}
@@ -216,7 +219,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
 
       {/* nutrition */}
       <div className={`${ui.card} space-y-4`}>
-        <h2 className="font-semibold">Nutrition per 100 g</h2>
+        <h2 className="font-semibold">Nutrition per 100 {u}</h2>
         {food.source === "usda" && (
           <p className="text-xs text-stone-500">
             From {USDA_CREDIT.replace("Nutrition data: ", "")}{food.fdcId ? ` (FDC ${food.fdcId})` : ""}. Only change these if your
@@ -238,8 +241,9 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
       <div className={`${ui.card} space-y-3`}>
         <h2 className="font-semibold">Serving sizes</h2>
         <p className="text-xs text-stone-500">
-          The default is what you log most (&quot;1 bag&quot;). Cups and spoons only convert to grams through a serving you
-          add here, because a cup of flour and a cup of honey weigh very different amounts.
+          {food.measure === "ml"
+            ? "The default is what you log most. This is a liquid, so cups and spoons already work."
+            : "The default is what you log most (\u201c1 bag\u201d). Cups and spoons only convert to grams through a serving you add here, because a cup of flour and a cup of honey weigh very different amounts."}
         </p>
         {portions.length === 0 ? (
           <p className="text-sm text-stone-500">None yet.</p>
@@ -250,7 +254,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
                 <label className="flex items-center gap-2">
                   <input type="radio" name="default" checked={p.isDefault} disabled={busy !== null} onChange={() => makeDefault(p.id)} />
                   <span>
-                    {p.label} = {p.grams} g
+                    {p.label} = {p.grams} {u}
                     <span className="block text-xs text-stone-500">{macrosFor(food.per100, p.grams).kcal} kcal{!p.confirmed && " · suggested, not confirmed"}</span>
                   </span>
                 </label>
@@ -265,7 +269,7 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
             <input className={ui.input} placeholder="1 cup" value={newLabel} maxLength={40} onChange={(e) => setNewLabel(e.target.value)} />
           </label>
           <label className={ui.label}>
-            Weighs (g)
+            {food.measure === "ml" ? "Holds (mL)" : "Weighs (g)"}
             <input className={ui.input} type="number" inputMode="decimal" value={newGrams} onChange={(e) => setNewGrams(e.target.value)} />
           </label>
         </div>

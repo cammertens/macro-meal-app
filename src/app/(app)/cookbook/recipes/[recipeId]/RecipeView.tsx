@@ -27,6 +27,7 @@ export interface ViewRecipe {
     foodId: string;
     name: string;
     brand: string | null;
+    measure: "g" | "ml";
     amountGrams: number;
     displayAmount: number | null;
     displayUnit: string | null;
@@ -154,7 +155,7 @@ export default function RecipeView({
         </div>
         <ul className="divide-y divide-stone-100">
           {recipe.ingredients.map((ing, i) => {
-            const line = ingredientLine(ing, factor, system);
+            const line = ingredientLine(ing, factor, system, ing.measure);
             return (
               <li key={i} className="flex justify-between gap-3 py-2">
                 <span>

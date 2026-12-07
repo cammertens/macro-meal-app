@@ -240,7 +240,7 @@ test("USDA detail: no energy at all -> computed from macros, noted", () => {
   assert.ok(f.notes.some((n) => n.includes("worked out")));
 });
 
-test("USDA detail: branded in grams gets a default serving; branded in ml is refused", () => {
+test("USDA detail: branded in grams gets a default serving; branded in ml is measured by volume", () => {
   const g = parseUsdaFood({
     fdcId: 3, dataType: "Branded", description: "FLAMIN' HOT CRUNCHY CHEESE FLAVORED SNACKS", brandOwner: "FRITO-LAY",
     servingSize: 28, servingSizeUnit: "g", householdServingFullText: "1 oz",
@@ -255,8 +255,9 @@ test("USDA detail: branded in grams gets a default serving; branded in ml is ref
     fdcId: 4, dataType: "Branded", description: "COLA", servingSize: 355, servingSizeUnit: "ml",
     foodNutrients: [nd(1008, 42, "kcal"), nd(1003, 0), nd(1004, 0), nd(1005, 10.6)],
   });
-  assert.ok(ml.issues.some((i) => i.includes("per 100 ml")));
-  assert.deepEqual(ml.portions, []);
+  assert.equal(ml.measure, "ml");
+  assert.deepEqual(ml.issues, []);
+  assert.deepEqual(ml.portions, [{ label: "1 serving", grams: 355, isServing: true }]);
 });
 
 test("USDA detail: values outside database limits are reported", () => {
@@ -595,4 +596,32 @@ test("printed weight beats cups; a size is not a count", () => {
   assert.equal(parseIngredientLine("3/4 cup (180 ml) soy sauce").unit, "cup");
   assert.equal(parseIngredientLine("2 cups (5 oz each) yogurt").unit, "cup");
   assert.equal(parseIngredientLine("2-inch knob of ginger").amount, null);
+});
+
+test("liquid from USDA is saved by volume, not refused", () => {
+  const f = parseUsdaFood({
+    fdcId: 1, dataType: "Branded", description: "RICE VINEGAR", servingSize: 15, servingSizeUnit: "ml",
+    householdServingFullText: "1 Tbsp", foodNutrients: [{ nutrient: { id: 1005, unitName: "g" }, amount: 6 }],
+  });
+  assert.equal(f.measure, "ml");
+  assert.deepEqual(f.issues, []);
+  assert.equal(f.portions[0].grams, 15);
+});
+
+test("measured foods: volume units only, and the recipe's cups win over a printed weight", () => {
+  const opts = unitOptions([], "ml");
+  assert.deepEqual(opts.map((o) => o.key), ["cup", "tbsp", "tsp", "ml"]);
+  const line = parseIngredientLine("3 Tbsp (42 g) rice vinegar");
+  assert.equal(line.amount, 42);
+  assert.deepEqual(line.volume, { amount: 3, unit: "tbsp" });
+  const ing = { f: "v", amt: line.amount, unit: line.unit!, text: line.text, check: line.check, volume: line.volume };
+  const portions = new Map([["id", []]]);
+  const seed = { title: "t", servings: 1, tags: [], ings: [ing] };
+  const wet = buildDraft(seed, { v: "id" }, portions, () => "r", new Set(["id"])).draft.rows[0];
+  assert.equal(wet.amount, "3");
+  assert.equal(wet.unitKey, "tbsp");
+  const dry = buildDraft(seed, { v: "id" }, portions, () => "r").draft.rows[0];
+  assert.equal(dry.amount, "42");
+  assert.equal(dry.unitKey, "g");
+  assert.equal(defaultPackage("condiments", [], "ml")!.label, "16 fl oz");
 });

@@ -32,10 +32,10 @@ export default async function RecipePage({ params }: { params: Promise<{ recipeI
   ]);
   if (!r) notFound();
 
-  type FoodName = { id: string; name: string; brand: string | null };
+  type FoodName = { id: string; name: string; brand: string | null; measure: "g" | "ml" };
   const foodIds = [...new Set<string>(((ings ?? []) as { food_id: string }[]).map((i) => i.food_id))];
   const { data: foods } = foodIds.length
-    ? await supabase.from("foods").select("id, name, brand").in("id", foodIds)
+    ? await supabase.from("foods").select("id, name, brand, measure").in("id", foodIds)
     : { data: [] as FoodName[] };
   const foodById = new Map<string, FoodName>(((foods ?? []) as FoodName[]).map((f) => [f.id, f]));
 
@@ -64,6 +64,7 @@ export default async function RecipePage({ params }: { params: Promise<{ recipeI
         foodId: i.food_id,
         name: f?.name ?? "Unknown food",
         brand: f?.brand ?? null,
+        measure: f?.measure ?? "g",
         amountGrams: Number(i.amount_grams),
         displayAmount: i.display_amount == null ? null : Number(i.display_amount),
         displayUnit: i.display_unit,

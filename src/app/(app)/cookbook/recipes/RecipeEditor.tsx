@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ui } from "@/lib/forms";
-import { formatMass, parseQuantity, type Portion } from "@/lib/units";
+import { formatQuantity, parseQuantity, type Measure, type Portion } from "@/lib/units";
 import {
   CUISINES, PROTEINS, findUnit, formatAmount, ingredientGrams, parseTags, recipeMacros, recipeProblems,
   suggestProteins, titleCase, unitOptions, type UnitOption,
@@ -17,6 +17,7 @@ export interface EditorFood {
   brand: string | null;
   restaurant: boolean;
   archived: boolean;
+  measure: Measure;
   per100: { kcal: number; protein: number; fat: number; carbs: number };
   portions: Portion[]; // default serving first
 }
@@ -70,7 +71,7 @@ const newRowId = () => Math.random().toString(36).slice(2, 10);
 function startingUnit(options: UnitOption[]): UnitOption {
   const first = options[0];
   if (first.kind === "portion" && !/^1 serving\b/i.test(first.label) && first.label !== "100 g") return first;
-  return options.find((o) => o.key === "oz")!;
+  return options.find((o) => o.key === "oz") ?? options.find((o) => o.key === "tbsp")!; // liquids have no oz weight
 }
 
 export default function RecipeEditor({
@@ -86,7 +87,7 @@ export default function RecipeEditor({
   const pathname = usePathname();
   const draftKey = `macro:recipe-draft:${recipe?.id ?? "new"}`;
   const foodById = useMemo(() => new Map(foods.map((f) => [f.id, f])), [foods]);
-  const optionsFor = (foodId: string) => unitOptions(foodById.get(foodId)?.portions ?? []);
+  const optionsFor = (foodId: string) => unitOptions(foodById.get(foodId)?.portions ?? [], foodById.get(foodId)?.measure);
 
   // ---------- state (from the saved recipe, or blank) ----------
   const initial: Draft = useMemo(() => {
@@ -111,7 +112,7 @@ export default function RecipeEditor({
         const unit = findUnit(optionsFor(i.foodId), i.displayUnit);
         return unit && i.displayAmount != null
           ? { rowId: newRowId(), foodId: i.foodId, amount: formatAmount(i.displayAmount), unitKey: unit.key, originalText: i.originalText }
-          : { rowId: newRowId(), foodId: i.foodId, amount: formatAmount(i.amountGrams), unitKey: "g", originalText: i.originalText };
+          : { rowId: newRowId(), foodId: i.foodId, amount: formatAmount(i.amountGrams), unitKey: foodById.get(i.foodId)?.measure === "ml" ? "ml" : "g", originalText: i.originalText };
       }),
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -351,14 +352,14 @@ export default function RecipeEditor({
                 >
                   {l.options.map((o) => (
                     <option key={o.key} value={o.key}>
-                      {o.kind === "portion" ? `${o.label} (${Math.round(o.gramsPer)} g)` : o.label}
+                      {o.kind === "portion" ? `${o.label} (${Math.round(o.gramsPer)} ${l.food.measure === "ml" ? "mL" : "g"})` : o.label}
                     </option>
                   ))}
                 </select>
               </div>
               <p className="mt-1 text-xs text-stone-500">
                 {l.grams
-                  ? `${formatMass(l.grams, "us")} · ${Math.round((l.food.per100.kcal * l.grams) / 100)} kcal · P ${Math.round((l.food.per100.protein * l.grams) / 10) / 10}`
+                  ? `${formatQuantity(l.grams, l.food.measure, "us")} · ${Math.round((l.food.per100.kcal * l.grams) / 100)} kcal · P ${Math.round((l.food.per100.protein * l.grams) / 10) / 10}`
                   : l.row.amount.trim()
                     ? "Amount not understood. Use a number like 2, 1.5 or 1/2."
                     : "Enter an amount."}

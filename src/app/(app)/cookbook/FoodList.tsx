@@ -11,6 +11,7 @@ export interface FoodListItem {
   name: string;
   brand: string | null;
   aisle: Aisle;
+  measure: "g" | "ml";
   restaurant: boolean;
   archived: boolean;
   per100: Per100;
@@ -51,7 +52,7 @@ export default function FoodList({ foods }: { foods: FoodListItem[] }) {
                     {f.brand && <span className="font-normal text-stone-500"> · {f.brand}</span>}
                   </span>
                   <span className="block text-xs text-stone-500">
-                    {f.serving ? f.serving.label : "100 g"}: {m.kcal} kcal · P {m.protein} · F {m.fat} · C {m.carbs}
+                    {f.serving ? f.serving.label : f.measure === "ml" ? "100 mL" : "100 g"}: {m.kcal} kcal · P {m.protein} · F {m.fat} · C {m.carbs}
                     {f.restaurant && " · Restaurant"}
                   </span>
                 </Link>

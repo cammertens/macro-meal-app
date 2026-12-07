@@ -15,7 +15,7 @@ export async function loadEditorData(recipeId: string | null): Promise<{ foods: 
   const [{ data: foods }, { data: portions }, recipeRes, ingredientsRes] = await Promise.all([
     supabase
       .from("foods")
-      .select("id, name, brand, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, grocery_exclude, archived")
+      .select("id, name, brand, measure, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, grocery_exclude, archived")
       .order("name"),
     supabase.from("food_portions").select("food_id, label, grams, is_default").order("grams"),
     recipeId
@@ -50,6 +50,7 @@ export async function loadEditorData(recipeId: string | null): Promise<{ foods: 
       name: f.name,
       brand: f.brand,
       restaurant: f.grocery_exclude,
+      measure: f.measure,
       archived: f.archived,
       per100: {
         kcal: Number(f.kcal_per_100g),

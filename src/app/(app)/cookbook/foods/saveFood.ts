@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/client";
 import type { Per100 } from "@/lib/usda";
 import type { Aisle } from "@/lib/foods";
+import type { Measure } from "@/lib/units";
 
 export interface NewFood {
   householdId: string;
@@ -11,6 +12,8 @@ export interface NewFood {
   source: "usda" | "manual";
   fdcId: number | null;
   per100: Per100;
+  /** "ml": a liquid; per100 and every "grams" value are millilitres. */
+  measure?: Measure;
   aisle: Aisle;
   packageGrams: number | null;
   packageLabel: string | null;
@@ -33,6 +36,7 @@ export async function saveNewFood(f: NewFood): Promise<SaveResult> {
       brand: f.brand?.trim() || null,
       source: f.source,
       fdc_id: f.fdcId,
+      measure: f.measure ?? "g",
       kcal_per_100g: f.per100.kcal,
       protein_per_100g: f.per100.protein,
       fat_per_100g: f.per100.fat,

@@ -150,11 +150,13 @@ export default function RecipeImport({
           each: l.each,
           text: l.text,
           check: l.check,
+          volume: l.volume,
         })),
       },
       Object.fromEntries(used.filter(({ l }) => l.foodId).map(({ l, key }) => [key, l.foodId!])),
       new Map(myFoods.map((f) => [f.id, f.portions])),
       newId,
+      new Set(myFoods.filter((f) => f.measure === "ml").map((f) => f.id)),
     );
     try {
       if (localStorage.getItem(NEW_RECIPE_DRAFT_KEY) && !confirm("This replaces the unsaved new recipe you started. Continue?")) return;

@@ -12,7 +12,7 @@ export default async function FoodPage({ params }: { params: Promise<{ foodId: s
   const [{ data: food }, { data: portions }, { data: uses }] = await Promise.all([
     supabase
       .from("foods")
-      .select("id, name, brand, source, fdc_id, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, fiber_per_100g, aisle, package_grams, package_label, grocery_exclude, archived")
+      .select("id, name, brand, source, fdc_id, measure, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, fiber_per_100g, aisle, package_grams, package_label, grocery_exclude, archived")
       .eq("id", foodId)
       .maybeSingle(),
     supabase.from("food_portions").select("id, label, grams, is_default, confirmed").eq("food_id", foodId).order("grams"),
@@ -27,6 +27,7 @@ export default async function FoodPage({ params }: { params: Promise<{ foodId: s
     brand: food.brand,
     source: food.source,
     fdcId: food.fdc_id,
+    measure: food.measure,
     per100: {
       kcal: Number(food.kcal_per_100g),
       protein: Number(food.protein_per_100g),

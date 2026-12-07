@@ -8,6 +8,7 @@
 // 1079 fiber.
 
 import type { Aisle } from "./foods";
+import type { Measure } from "./units";
 
 export const USDA_CREDIT = "Nutrition data: USDA FoodData Central";
 
@@ -36,6 +37,8 @@ export interface ParsedUsdaFood {
   name: string;
   brand: string | null;
   dataType: string;
+  /** "ml" when USDA lists the food per 100 ml; amounts are then ml. */
+  measure: Measure;
   per100: Per100 | null;
   portions: UsdaPortion[];
   /** Problems that stop a clean import, in plain English. */
@@ -54,6 +57,7 @@ export interface UsdaSearchHit {
   fat: number | null;
   carbs: number | null;
   servingText: string | null;
+  measure: Measure;
 }
 
 // ---------- helpers ----------
@@ -121,15 +125,19 @@ function per100From(map: Map<number, number>, notes: string[]): Per100 | null {
   };
 }
 
+const isGramUnit = (u: string | null) => u === "g" || u === "grm";
+const isMlUnit = (u: string | null) => u === "ml" || u === "mlt";
+
 /** Same limits as the database check constraints on `foods`. */
-export function per100Problems(p: Per100): string[] {
+export function per100Problems(p: Per100, measure: Measure = "g"): string[] {
+  const max = measure === "ml" ? 150 : 100;
   const out: string[] = [];
   if (p.kcal < 0 || p.kcal > 900) out.push("Calories per 100 g must be 0–900.");
-  for (const [k, v] of [["Protein", p.protein], ["Fat", p.fat], ["Carbs", p.carbs]] as const) {
-    if (v < 0 || v > 100) out.push(`${k} per 100 g must be 0–100 g.`);
+  for (const [k, v, top] of [["Protein", p.protein, max], ["Fat", p.fat, 100], ["Carbs", p.carbs, max]] as const) {
+    if (v < 0 || v > top) out.push(`${k} per 100 ${measure} must be 0–${top} g.`);
   }
-  if (p.fiber !== null && (p.fiber < 0 || p.fiber > 100)) out.push("Fiber per 100 g must be 0–100 g.");
-  if (p.protein + p.fat + p.carbs > 101) out.push("Protein + fat + carbs add up to more than 100 g per 100 g.");
+  if (p.fiber !== null && (p.fiber < 0 || p.fiber > max)) out.push(`Fiber per 100 ${measure} must be 0–${max} g.`);
+  if (p.protein + p.fat + p.carbs > max + 1) out.push(`Protein + fat + carbs add up to more than ${max} g per 100 ${measure}.`);
   return out;
 }
 
@@ -203,14 +211,13 @@ export function parseUsdaFood(json: unknown): ParsedUsdaFood {
 
   const servingUnit = strOrNull(j.servingSizeUnit)?.toLowerCase() ?? null;
   const isBranded = dataType === "Branded";
-  // Branded nutrients are per 100 g, or per 100 ml for drinks. We store per
-  // 100 g and never guess a density, so ml-based items need manual entry.
-  if (isBranded && servingUnit && servingUnit !== "g" && servingUnit !== "grm") {
-    issues.push(
-      `USDA lists this per 100 ${servingUnit}, not per 100 g. Add it by hand from the label instead (per serving).`,
-    );
+  // Branded nutrients are per 100 g, or per 100 ml for liquids. A liquid is
+  // saved as a measured food; we never guess a density.
+  const measure: Measure = isBranded && isMlUnit(servingUnit) ? "ml" : "g";
+  if (isBranded && servingUnit && !isGramUnit(servingUnit) && !isMlUnit(servingUnit)) {
+    issues.push(`USDA lists this per ${servingUnit}, which the app can't read. Add it by hand from the label instead.`);
   }
-  if (per100) issues.push(...per100Problems(per100));
+  if (per100) issues.push(...per100Problems(per100, measure));
 
   const portions: UsdaPortion[] = [];
   const seen = new Set<string>();
@@ -224,16 +231,17 @@ export function parseUsdaFood(json: unknown): ParsedUsdaFood {
 
   if (isBranded) {
     const size = numOrNull(j.servingSize);
-    if (size !== null && (servingUnit === "g" || servingUnit === "grm")) {
+    if (size !== null && (isGramUnit(servingUnit) || isMlUnit(servingUnit))) {
       add(strOrNull(j.householdServingFullText) ?? "1 serving", size, true);
     }
   }
-  if (Array.isArray(j.foodPortions)) {
+  // foodPortions are gram weights, so they don't apply to a measured food.
+  if (measure === "g" && Array.isArray(j.foodPortions)) {
     for (const p of j.foodPortions) if (isObj(p)) add(portionLabel(p), numOrNull(p.gramWeight));
   }
 
   const category = categoryOf(j);
-  return { fdcId, aisleGuess: aisleFromCategory(category), category, name, brand, dataType, per100, portions, issues, notes };
+  return { fdcId, aisleGuess: aisleFromCategory(category), category, name, brand, dataType, measure, per100, portions, issues, notes };
 }
 
 /** GET /v1/foods/search -> short list for picking. */
@@ -250,6 +258,7 @@ export function parseUsdaSearch(json: unknown): UsdaSearchHit[] {
     const size = numOrNull(f.servingSize);
     const unit = strOrNull(f.servingSizeUnit);
     hits.push({
+      measure: isMlUnit(unit?.toLowerCase() ?? null) ? "ml" : "g",
       fdcId,
       name: tidyName(strOrNull(f.description) ?? "Unnamed food"),
       brand: brandRaw ? tidyName(brandRaw) : null,

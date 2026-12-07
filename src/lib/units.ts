@@ -1,4 +1,5 @@
-// Storage is always grams. These helpers convert for display and input.
+// Storage is grams for weighed foods and millilitres for measured ones
+// (foods.measure). These helpers convert for display and input.
 // Mass units convert exactly. Volume units (cup, tbsp...) only convert to
 // grams through a food's own portion (e.g. "1 cup" = 128 g of flour),
 // because a cup of flour and a cup of honey weigh very different amounts.
@@ -46,6 +47,9 @@ export function parseUnit(raw: string): Unit | null {
 export function isMass(u: Unit): u is MassUnit {
   return u in MASS_G;
 }
+
+/** How a food is stored: weighed ("g") or measured by volume ("ml"). */
+export type Measure = "g" | "ml";
 
 /** A food's named portion, as stored in food_portions. */
 export interface Portion {
@@ -103,6 +107,18 @@ export function formatMass(grams: number, system: UnitSystem): string {
   }
   if (grams >= G_PER_LB) return `${round(grams / G_PER_LB, 2)} lb`;
   return `${round(grams / G_PER_OZ, 1)} oz`;
+}
+
+/** Display a millilitre amount: tsp / tbsp / cups in US units. */
+export function formatVolume(ml: number, system: UnitSystem): string {
+  if (system === "metric") return ml >= 1000 ? `${round(ml / 1000, 2)} l` : `${round(ml, ml < 10 ? 1 : 0)} ml`;
+  if (ml >= ML_PER.cup / 4) return `${round(ml / ML_PER.cup, 2)} cup`;
+  if (ml >= ML_PER.tbsp) return `${round(ml / ML_PER.tbsp, 1)} tbsp`;
+  return `${round(ml / ML_PER.tsp, 2)} tsp`;
+}
+
+export function formatQuantity(amount: number, measure: Measure, system: UnitSystem): string {
+  return measure === "ml" ? formatVolume(amount, system) : formatMass(amount, system);
 }
 
 function round(n: number, places: number): number {

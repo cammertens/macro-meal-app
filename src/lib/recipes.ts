@@ -2,10 +2,12 @@
 // an amount to grams, scaling, tags, and macro totals. Pure functions so
 // they can be tested with `npm test`.
 //
-// Rule (CLAUDE.md): grams are canonical, and cups/tbsp/tsp only convert
-// through the food's own portion weights, never a guessed density.
+// Rule (CLAUDE.md): weighed foods are stored in grams, measured foods in ml.
+// For weighed foods, cups/tbsp/tsp only convert through the food's own
+// portion weights, never a guessed density. For measured foods every
+// "grams" value here is really millilitres.
 
-import { G_PER_LB, G_PER_OZ, ML_PER, densityFromPortions, formatMass, type Portion, type UnitSystem } from "./units.ts";
+import { G_PER_LB, G_PER_OZ, ML_PER, densityFromPortions, formatQuantity, type Measure, type Portion, type UnitSystem } from "./units.ts";
 import type { Per100 } from "./usda";
 
 export interface UnitOption {
@@ -28,7 +30,7 @@ const VOLUME_UNITS = ["cup", "tbsp", "tsp", "ml"] as const;
  * "1 medium"), then oz / lb / g, then cup / tbsp / tsp / ml only if one of its
  * servings is a volume we can convert through.
  */
-export function unitOptions(portions: Portion[]): UnitOption[] {
+export function unitOptions(portions: Portion[], measure: Measure = "g"): UnitOption[] {
   const out: UnitOption[] = [];
   const seen = new Set<string>();
   for (const p of portions) {
@@ -36,8 +38,9 @@ export function unitOptions(portions: Portion[]): UnitOption[] {
     seen.add(p.label);
     out.push({ key: `p:${p.label}`, label: p.label, gramsPer: p.grams, kind: "portion" });
   }
-  out.push(...MASS_OPTIONS);
-  const density = densityFromPortions(portions);
+  // A measured food has no weight units; ml convert exactly.
+  if (measure === "g") out.push(...MASS_OPTIONS);
+  const density = measure === "ml" ? 1 : densityFromPortions(portions);
   if (density) {
     for (const u of VOLUME_UNITS) {
       out.push({ key: u, label: u, gramsPer: ML_PER[u] * density, kind: "volume" });
@@ -84,9 +87,15 @@ export function ingredientLine(
   ing: { amountGrams: number; displayAmount: number | null; displayUnit: string | null },
   factor: number,
   system: UnitSystem,
+  measure: Measure = "g",
 ): { main: string; weight: string | null } {
   const grams = ing.amountGrams * factor;
-  const weight = formatMass(grams, system);
+  const weight = formatQuantity(grams, measure, system);
+  if (measure === "ml") {
+    // Already a volume: keep the recipe's wording, no second figure.
+    const own = ing.displayAmount != null && ing.displayUnit && ing.displayUnit !== "ml";
+    return { main: own ? amountText(ing.displayAmount! * factor, ing.displayUnit!) : weight, weight: null };
+  }
   if (ing.displayAmount == null || !ing.displayUnit || MASS_LABELS.has(ing.displayUnit)) {
     return { main: weight, weight: null };
   }

@@ -3,7 +3,7 @@
 // The user then reviews and saves it in the normal editor.
 
 import { formatAmount, titleCase, unitOptions } from "./recipes.ts";
-import type { Portion } from "./units";
+import type { Measure, Portion } from "./units";
 
 export interface DraftRow {
   rowId: string;
@@ -41,7 +41,7 @@ export interface SeedLike {
   cuisine?: string;
   tags: string[];
   steps?: string[];
-  ings: { f: string; amt: number | null; unit: SeedUnit; each?: string; text: string; check?: string }[];
+  ings: { f: string; amt: number | null; unit: SeedUnit; each?: string; text: string; check?: string; volume?: { amount: number; unit: SeedUnit } }[];
 }
 
 export interface DraftResult {
@@ -61,6 +61,7 @@ export function buildDraft(
   foodMap: Record<string, string>,
   portionsByFood: Map<string, Portion[]>,
   makeId: () => string,
+  liquidFoods: ReadonlySet<string> = new Set(),
 ): DraftResult {
   const missing = new Set<string>();
   let needsAmount = 0;
@@ -72,27 +73,33 @@ export function buildDraft(
       missing.add(ing.f);
       continue;
     }
-    const options = unitOptions(portionsByFood.get(foodId)!);
+    const measure: Measure = liquidFoods.has(foodId) ? "ml" : "g";
+    const options = unitOptions(portionsByFood.get(foodId)!, measure);
+    // A liquid uses the recipe's cups/spoons even when a weight was printed too.
+    const alt = measure === "ml" ? ing.volume : undefined;
+    const amt = alt ? alt.amount : ing.amt;
+    const unit = alt ? alt.unit : ing.unit;
     let unitKey: string | null = null;
-    if (ing.unit === "each") {
+    if (unit === "each") {
       const re = new RegExp(ing.each ?? ".", "i");
       unitKey = options.find((o) => o.kind === "portion" && re.test(o.label))?.key ?? null;
     } else {
-      unitKey = options.find((o) => o.key === ing.unit)?.key ?? null;
+      unitKey = options.find((o) => o.key === unit)?.key ?? null;
     }
 
     const notes = [ing.text];
-    if (ing.check) notes.push(`check: ${ing.check}`);
+    if (ing.check && !alt) notes.push(`check: ${ing.check}`);
     let amount = "";
-    if (ing.amt != null && unitKey) amount = formatAmount(ing.amt);
-    else if (ing.amt != null) notes.push(ing.unit === "each" ? "no matching serving on this food; enter grams" : `no ${ing.unit} measure on this food; enter grams`);
+    const enter = measure === "ml" ? "enter a volume" : "enter grams";
+    if (amt != null && unitKey) amount = formatAmount(amt);
+    else if (amt != null) notes.push(unit === "each" ? `no matching serving on this food; ${enter}` : `no ${unit} measure on this food; ${enter}`);
     if (!amount) needsAmount++;
 
     rows.push({
       rowId: makeId(),
       foodId,
       amount,
-      unitKey: unitKey ?? "g",
+      unitKey: unitKey ?? (measure === "ml" ? "ml" : "g"),
       originalText: notes.join(" · ").slice(0, 300),
     });
   }

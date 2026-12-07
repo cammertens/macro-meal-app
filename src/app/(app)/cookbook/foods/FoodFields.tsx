@@ -4,13 +4,13 @@ import { useState } from "react";
 import Link from "next/link";
 import { AISLES, type Aisle } from "@/lib/foods";
 import { defaultPackage, packageOptions, type PackageOption } from "@/lib/packages";
-import type { Portion } from "@/lib/units";
-import { G_PER_LB, G_PER_OZ } from "@/lib/units";
+import type { Measure, Portion } from "@/lib/units";
+import { G_PER_LB, G_PER_OZ, ML_PER } from "@/lib/units";
 import { num, ui } from "@/lib/forms";
 import type { SaveResult } from "./saveFood";
 
-type PkgUnit = "oz" | "lb" | "g";
-const PKG_G: Record<PkgUnit, number> = { oz: G_PER_OZ, lb: G_PER_LB, g: 1 };
+type PkgUnit = "oz" | "lb" | "g" | "fl oz" | "ml";
+const PKG_G: Record<PkgUnit, number> = { oz: G_PER_OZ, lb: G_PER_LB, g: 1, "fl oz": ML_PER.fl_oz, ml: 1 };
 
 /**
  * "Buy as": what the store sells this food in, so the grocery list rounds to
@@ -21,7 +21,9 @@ export function usePackage(opts: {
   aisle: Aisle;
   portions: Portion[];
   initial?: { grams: number | null; label: string | null };
+  measure?: Measure;
 }) {
+  const liquid = opts.measure === "ml";
   const isNew = opts.initial === undefined;
   const [choice, setChoice] = useState<PackageOption | null>(
     !isNew && opts.initial!.grams != null
@@ -32,10 +34,12 @@ export function usePackage(opts: {
   const [touched, setTouched] = useState(!isNew);
   const [custom, setCustom] = useState(false);
   const [amount, setAmount] = useState("");
-  const [unit, setUnit] = useState<PkgUnit>("oz");
+  const [picked, setUnit] = useState<PkgUnit>("oz");
+  const units: PkgUnit[] = liquid ? ["fl oz", "ml"] : ["oz", "lb", "g"];
+  const unit = units.includes(picked) ? picked : units[0];
 
-  const options = packageOptions(opts.aisle, opts.portions);
-  const auto = isNew && !touched ? defaultPackage(opts.aisle, opts.portions) : null;
+  const options = packageOptions(opts.aisle, opts.portions, opts.measure);
+  const auto = isNew && !touched ? defaultPackage(opts.aisle, opts.portions, opts.measure) : null;
   const current = custom ? null : touched ? choice : auto;
 
   const a = num(amount);
@@ -77,9 +81,9 @@ export function usePackage(opts: {
           <div className="mt-2 flex gap-2">
             <input className={`${ui.input} mt-0`} type="number" inputMode="decimal" placeholder="e.g. 24" value={amount} onChange={(e) => setAmount(e.target.value)} />
             <select className={`${ui.input} mt-0 w-24`} value={unit} onChange={(e) => setUnit(e.target.value as PkgUnit)}>
-              <option value="oz">oz</option>
-              <option value="lb">lb</option>
-              <option value="g">g</option>
+              {units.map((u) => (
+                <option key={u} value={u}>{u}</option>
+              ))}
             </select>
           </div>
         )}

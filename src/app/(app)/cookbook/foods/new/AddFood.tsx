@@ -114,7 +114,7 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
               <button className="w-full py-2 text-left" onClick={() => pick(h.fdcId)} disabled={busy}>
                 <span className="block font-medium">{h.name}</span>
                 <span className="block text-xs text-stone-500">
-                  {h.brand ? `${h.brand} · ` : ""}per 100 g: {h.kcal ?? "?"} kcal · P {h.protein ?? "?"} · F {h.fat ?? "?"} · C {h.carbs ?? "?"}
+                  {h.brand ? `${h.brand} · ` : ""}per 100 {h.measure === "ml" ? "mL" : "g"}: {h.kcal ?? "?"} kcal · P {h.protein ?? "?"} · F {h.fat ?? "?"} · C {h.carbs ?? "?"}
                 </span>
               </button>
             </li>
@@ -139,7 +139,8 @@ function UsdaReview(props: {
   const aisle: Aisle = food.aisleGuess;
   const servingIdx = food.portions.findIndex((p) => p.isServing);
   const [defaultIdx, setDefaultIdx] = useState(servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1);
-  const pkg = usePackage({ aisle, portions: food.portions });
+  const pkg = usePackage({ aisle, portions: food.portions, measure: food.measure });
+  const u = food.measure === "ml" ? "mL" : "g";
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
 
@@ -157,6 +158,7 @@ function UsdaReview(props: {
       source: "usda",
       fdcId: food.fdcId,
       per100: food.per100,
+      measure: food.measure,
       aisle,
       packageGrams: pkg.grams,
       packageLabel: pkg.label,
@@ -189,7 +191,7 @@ function UsdaReview(props: {
 
       {food.per100 && (
         <div className="rounded-lg bg-stone-50 p-3 text-sm">
-          <p className="font-medium">Per 100 g</p>
+          <p className="font-medium">Per 100 {u}{food.measure === "ml" && " (liquid: measured by volume)"}</p>
           <p>
             {food.per100.kcal} kcal · Protein {food.per100.protein} g · Fat {food.per100.fat} g · Carbs {food.per100.carbs} g
             {food.per100.fiber !== null && ` · Fiber ${food.per100.fiber} g`}
@@ -208,7 +210,7 @@ function UsdaReview(props: {
               <li key={p.label}>
                 <label className="flex items-center gap-2 text-sm">
                   <input type="radio" name="default" checked={defaultIdx === i} onChange={() => setDefaultIdx(i)} />
-                  {p.label} = {p.grams} g
+                  {p.label} = {p.grams} {u}
                   {food.per100 && <span className="text-stone-500">({macrosFor(food.per100, p.grams).kcal} kcal)</span>}
                 </label>
               </li>
@@ -240,6 +242,9 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
   const [servingLabel, setServingLabel] = useState("1 serving");
   const [servingGrams, setServingGrams] = useState("");
   const [weightUnknown, setWeightUnknown] = useState(false);
+  const [liquid, setLiquid] = useState(false);
+  const measure = liquid && !restaurant ? "ml" : "g";
+  const u = measure === "ml" ? "mL" : "g";
   const [kcal, setKcal] = useState("");
   const [protein, setProtein] = useState("");
   const [fat, setFat] = useState("");
@@ -250,6 +255,7 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
   const sg = num(servingGrams);
   const pkg = usePackage({
     aisle,
+    measure,
     portions: basis === "serving" && sg !== null && !Number.isNaN(sg) && sg > 0 && servingLabel.trim() ? [{ label: servingLabel, grams: sg }] : [],
   });
   const [busy, setBusy] = useState(false);
@@ -276,7 +282,7 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
         portions = [{ label: UNKNOWN_ITEM_LABEL, grams, isDefault: true }];
       } else {
         const g = num(servingGrams);
-        if (g === null || Number.isNaN(g) || g <= 0) return fail("Enter the serving weight in grams (it's on the label).");
+        if (g === null || Number.isNaN(g) || g <= 0) return fail(`Enter the serving size in ${u} (it's on the label).`);
         if (!servingLabel.trim()) return fail("Name the serving, e.g. \"1 bag\".");
         grams = g;
         portions = [{ label: servingLabel, grams: g, isDefault: true }];
@@ -285,11 +291,11 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
     const per100 = servingToPer100({
       grams, kcal: vals.kcal!, protein: vals.protein!, fat: vals.fat!, carbs: vals.carbs!, fiber: fb,
     });
-    const problems = per100Problems(per100);
+    const problems = per100Problems(per100, measure);
     if (problems.length) {
       return fail(
         basis === "serving"
-          ? "These numbers don't fit that serving weight (more than 100 g of macros per 100 g). Check the grams."
+          ? "These numbers don't fit that serving size (too many grams of macros for it). Check the serving size."
           : problems.join(" "),
       );
     }
@@ -302,6 +308,7 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
       source: "manual",
       fdcId: null,
       per100,
+      measure,
       aisle: restaurant ? "other" : aisle,
       packageGrams: restaurant ? null : pkg.grams,
       packageLabel: restaurant ? null : pkg.label,
@@ -339,6 +346,16 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
         </span>
       </label>
 
+      {!restaurant && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={liquid} onChange={(e) => setLiquid(e.target.checked)} />
+          <span>
+            Liquid (label gives mL)
+            <span className="block text-xs text-stone-500">Measured in cups and spoons. Can&apos;t be changed later.</span>
+          </span>
+        </label>
+      )}
+
       <div className="grid grid-cols-2 gap-2 rounded-lg bg-stone-100 p-1 text-sm">
         {(["serving", "100g"] as const).map((b) => (
           <button
@@ -347,7 +364,7 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
             onClick={() => setBasis(b)}
             className={`rounded-md py-2 font-semibold ${basis === b ? "bg-white shadow-sm" : "text-stone-600"}`}
           >
-            {b === "serving" ? "Per serving" : "Per 100 g"}
+            {b === "serving" ? "Per serving" : `Per 100 ${u}`}
           </button>
         ))}
       </div>
@@ -359,7 +376,7 @@ function ManualAdd({ householdId, after }: { householdId: string; after: (id: st
             <input className={ui.input} value={servingLabel} maxLength={40} disabled={unknownWeight} onChange={(e) => setServingLabel(e.target.value)} />
           </label>
           <label className={ui.label}>
-            Serving weight (g)
+            {measure === "ml" ? "Serving size (mL)" : "Serving weight (g)"}
             <input className={ui.input} type="number" inputMode="decimal" value={servingGrams} disabled={unknownWeight} onChange={(e) => setServingGrams(e.target.value)} />
           </label>
           {restaurant && (

@@ -4,7 +4,7 @@
 // confirms or changes them once per food.
 
 import type { Aisle } from "./foods";
-import { G_PER_LB, G_PER_OZ, ML_PER, densityFromPortions, isMass, parseQuantity, parseUnit, type Portion } from "./units.ts";
+import { G_PER_LB, G_PER_OZ, ML_PER, densityFromPortions, isMass, parseQuantity, parseUnit, type Measure, type Portion } from "./units.ts";
 
 export interface PackageOption {
   label: string;
@@ -43,6 +43,14 @@ const BY_VOLUME: Partial<Record<Aisle, [string, number][]>> = {
   pantry: [["16 fl oz", 16], ["32 fl oz", 32], ["48 fl oz", 48]],
 };
 
+/** Sizes for measured (liquid) foods; `grams` holds ml. */
+function liquidOptions(aisle: Aisle): PackageOption[] {
+  const f = (label: string, floz: number) => ({ label, grams: round1(floz * ML_PER.fl_oz) });
+  const small = [f("16 fl oz", 16), f("8 fl oz", 8), f("12 fl oz", 12), f("32 fl oz", 32)];
+  const big = [f("½ gal", 64), f("1 qt", 32), f("1 gal", 128), f("16 fl oz", 16)];
+  return aisle === "dairy_eggs" || aisle === "beverages" ? big : small;
+}
+
 /** Is this serving a volume measure ("1 cup", "2 tbsp")? */
 function isVolumePortion(label: string): boolean {
   const m = label.trim().match(/^([\d.\/½¼¾⅓⅔⅛ ]+)\s+([a-zA-Z. ]+?)(?:,.*)?$/);
@@ -56,7 +64,8 @@ function isVolumePortion(label: string): boolean {
  * and meat (1 medium onion, 1 breast), then weights, then liquid sizes when
  * the food's own servings give a density. Never guesses a density.
  */
-export function packageOptions(aisle: Aisle, portions: Portion[]): PackageOption[] {
+export function packageOptions(aisle: Aisle, portions: Portion[], measure: Measure = "g"): PackageOption[] {
+  if (measure === "ml") return liquidOptions(aisle);
   const out: PackageOption[] = [];
   const pieceAisle = aisle === "produce" || aisle === "bakery" || aisle === "meat_seafood";
   if (pieceAisle) {
@@ -79,9 +88,9 @@ export function packageOptions(aisle: Aisle, portions: Portion[]): PackageOption
 }
 
 /** The pre-picked default for a new food: the first suggestion. */
-export function defaultPackage(aisle: Aisle, portions: Portion[]): PackageOption | null {
+export function defaultPackage(aisle: Aisle, portions: Portion[], measure: Measure = "g"): PackageOption | null {
   if (aisle === "other" || aisle === "household") return null;
-  return packageOptions(aisle, portions)[0] ?? null;
+  return packageOptions(aisle, portions, measure)[0] ?? null;
 }
 
 /** How the grocery list reads a rounded amount: "2 × 1 lb". */

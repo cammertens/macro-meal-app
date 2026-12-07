@@ -12,7 +12,7 @@ export default async function RecipeImportPage({ searchParams }: { searchParams:
   const { addedFood } = await searchParams;
   const supabase = await createClient();
   const [{ data: foods }, { data: portions }] = await Promise.all([
-    supabase.from("foods").select("id, name, brand, archived, grocery_exclude").order("name"),
+    supabase.from("foods").select("id, name, brand, archived, grocery_exclude, measure").order("name"),
     supabase.from("food_portions").select("food_id, label, grams"),
   ]);
 
@@ -23,13 +23,14 @@ export default async function RecipeImportPage({ searchParams }: { searchParams:
     list.push({ label: p.label, grams: Number(p.grams) });
     byFood.set(p.food_id, list);
   }
-  type F = { id: string; name: string; brand: string | null; archived: boolean; grocery_exclude: boolean };
+  type F = { id: string; name: string; brand: string | null; archived: boolean; grocery_exclude: boolean; measure: "g" | "ml" };
   const myFoods: MyFood[] = ((foods ?? []) as F[]).map((f) => ({
     id: f.id,
     name: f.name,
     brand: f.brand,
     archived: f.archived,
     restaurant: f.grocery_exclude,
+    measure: f.measure,
     portions: byFood.get(f.id) ?? [],
   }));
 

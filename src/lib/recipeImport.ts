@@ -24,6 +24,9 @@ export interface ParsedLine {
   each?: string;           // for "each": regex for the food's serving ("clove", "large")
   name: string;            // what's left: the ingredient's name, for matching
   check?: string;          // why this line needs a look
+  // The cup/spoon amount, kept when a printed weight replaced it: a measured
+  // (liquid) food needs the volume, not the weight.
+  volume?: { amount: number; unit: LineUnit };
 }
 
 // ---------------------------------------------------------------------
@@ -345,6 +348,8 @@ export function parseIngredientLine(raw: string): ParsedLine {
     }
   }
 
+  let volume: ParsedLine["volume"];
+
   // Prefer a bracketed weight over a count, can, cup or spoon: weights need no
   // conversion. "(5 oz each)" next to a volume is not the total, so leave it.
   const isVolume = unit === "cup" || unit === "tbsp" || unit === "tsp" || unit === "ml";
@@ -355,6 +360,7 @@ export function parseIngredientLine(raw: string): ParsedLine {
       // "1 (15 oz) can" = weight per item; "2 breasts (about 1 lb)" = weight of all.
       const perItem = afterAmount.trimStart().startsWith("(");
       const count = perItem ? amount ?? 1 : 1;
+      if (isVolume && amount != null && unit) volume = { amount: Math.round(amount * 1000) / 1000, unit };
       amount = pu === "kg" ? pAmt * 1000 * count : pAmt * count;
       unit = pu === "kg" ? "g" : pu;
       each = undefined;
@@ -373,6 +379,7 @@ export function parseIngredientLine(raw: string): ParsedLine {
   if (out.amount == null) out.unit = null;
   if (each && out.unit === "each") out.each = each;
   if (check) out.check = check;
+  if (volume) out.volume = volume;
   return out;
 }
 

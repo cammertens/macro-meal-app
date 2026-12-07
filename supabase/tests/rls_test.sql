@@ -326,6 +326,14 @@ delete from recipe_favorites where member_id = (select id from members where dis
 select t_assert((select count(*) from recipe_favorites) = 2, 'Cam cannot remove the wife''s star');
 select t_as('00000000-0000-0000-0000-00000000000b');
 
+-- ---------- measured (liquid) foods ----------
+insert into foods (household_id, name, source, measure, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g)
+select private.my_household_id(), 'Test syrup', 'manual', 'ml', 350, 0, 0, 110;
+select t_assert((select measure from foods where name = 'Test syrup') = 'ml', 'member can add a measured food');
+select t_expect_error($$update foods set measure = 'g' where name = 'Test syrup'$$, 'measure cannot be changed');
+select t_expect_error($$insert into foods (household_id, name, source, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g) select private.my_household_id(), 'Too dense', 'manual', 350, 0, 0, 110$$, 'weighed foods keep the 100 g limit');
+select t_expect_error($$insert into foods (household_id, name, source, measure, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g) select private.my_household_id(), 'Bad measure', 'manual', 'cup', 1, 0, 0, 0$$, 'measure must be g or ml');
+
 -- ---------- Eve still sees only her own data ----------
 select t_as('00000000-0000-0000-0000-00000000000e');
 select t_assert((select count(*) from foods) = 1 and (select name from foods) = 'Eve secret food', 'Eve data untouched by Cam');

@@ -9,7 +9,7 @@ export default async function ImportPage() {
   if (!member) redirect("/onboarding");
   const supabase = await createClient();
   const [{ data: foods }, { data: portions }, { data: recipes }] = await Promise.all([
-    supabase.from("foods").select("id, name, brand, archived").order("name"),
+    supabase.from("foods").select("id, name, brand, archived, measure").order("name"),
     supabase.from("food_portions").select("food_id, label, grams"),
     supabase.from("recipes").select("title"),
   ]);
@@ -21,13 +21,14 @@ export default async function ImportPage() {
     list.push({ label: p.label, grams: Number(p.grams) });
     byFood.set(p.food_id, list);
   }
-  type F = { id: string; name: string; brand: string | null; archived: boolean };
+  type F = { id: string; name: string; brand: string | null; archived: boolean; measure: "g" | "ml" };
   const myFoods: MyFood[] = ((foods ?? []) as F[]).map((f) => ({
     id: f.id,
     name: f.name,
     brand: f.brand,
     archived: f.archived,
     portions: byFood.get(f.id) ?? [],
+    measure: f.measure,
   }));
   const savedTitles = ((recipes ?? []) as { title: string }[]).map((r) => r.title.toLowerCase());
 

@@ -75,7 +75,7 @@ export default function ImportSavedMeals({
 
   function openInEditor(i: number) {
     const seed = IMPORTABLE[i];
-    const { draft, missingFoods } = buildDraft(seed, map, portionsByFood, newId);
+    const { draft, missingFoods } = buildDraft(seed, map, portionsByFood, newId, new Set(myFoods.filter((f) => f.measure === "ml").map((f) => f.id)));
     if (missingFoods.length && !confirm(`${missingFoods.length} ingredient(s) aren't matched yet and will be left out. Open anyway?`)) return;
     try {
       if (localStorage.getItem(NEW_RECIPE_DRAFT_KEY) && !confirm("This replaces the unsaved new recipe you started. Continue?")) return;
