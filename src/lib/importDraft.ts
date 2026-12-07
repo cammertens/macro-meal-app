@@ -101,13 +101,16 @@ export function buildDraft(
     const enter = measure === "ml" ? "enter a volume" : "enter grams";
     if (amt != null && unitKey) amount = formatAmount(amt);
     else if (amt != null) notes.push(unit === "each" ? `no matching serving on this food; ${enter}` : `no ${unit} measure on this food; ${enter}`);
+    // The recipe gave a number we can't use as written. Leave the unit unpicked,
+    // so typing "2" for 2 stalks can't be saved as 2 grams.
+    const unclear = !amount && (amt != null || /\bsize\b/i.test(ing.check ?? ""));
     if (!amount) needsAmount++;
 
     rows.push({
       rowId: makeId(),
       foodId,
       amount,
-      unitKey: unitKey ?? (measure === "ml" ? "ml" : "g"),
+      unitKey: unclear ? "" : unitKey ?? (measure === "ml" ? "ml" : "g"),
       originalText: notes.join(" · ").slice(0, 300),
     });
   }

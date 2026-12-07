@@ -20,7 +20,7 @@ import { isPrivateIp, urlProblem } from "./netGuard.ts";
 import { extractPageRecipe, extractJsonLdRecipe, parseRecipeText, parseIngredientLine, parseYield, cleanText, suggestFoods, usdaQueryFor } from "./recipeImport.ts";
 import { SEED_FOODS, SEED_RECIPES } from "../data/savedMeals.ts";
 import { unitOptions, findUnit, ingredientGrams, amountText, ingredientLine, parseTags, recipeMacros, recipeProblems,
-  suggestProteins, filterRecipes, titleCase, type RecipeListItem } from "./recipes.ts";
+  suggestProteins, filterRecipes, titleCase, isZeroAmount, type RecipeListItem } from "./recipes.ts";
 
 const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
 
@@ -444,7 +444,7 @@ test("import draft: units only where the food really has them", () => {
   const r = buildDraft(seed, { "egg-white": "f-egg", flour: "f-flour", chicken: "f-chicken" }, portions, id);
   assert.deepEqual(r.missingFoods, ["salt"]);
   assert.equal(r.needsAmount, 2);
-  assert.deepEqual(r.draft.rows.map((x) => [x.amount, x.unitKey]), [["3", "p:1 large"], ["2", "tbsp"], ["", "g"], ["4", "oz"], ["", "g"]]);
+  assert.deepEqual(r.draft.rows.map((x) => [x.amount, x.unitKey]), [["3", "p:1 large"], ["2", "tbsp"], ["", ""], ["4", "oz"], ["", "g"]]);
   assert.match(r.draft.rows[2].originalText!, /no cup measure/);
   assert.match(r.draft.rows[3].originalText!, /check: raw weight/);
   assert.equal(r.draft.cuisine, "Middle Eastern");
@@ -677,4 +677,52 @@ test("auto-match: vague or look-alike names are left for the person", () => {
   assert.equal(pick("potato", ["Sweet potato, raw"]), null);
   assert.equal(pick("onion", ["Onion rings"]), null);
   assert.deepEqual(coreWords("vegetable oil, for frying"), ["vegetable", "oil"]);
+});
+
+test("fix round: a bracket weight before cups is the total; a can's is per can", () => {
+  const rice = parseIngredientLine("2.5 (450g) cups short grain rice");
+  assert.deepEqual([rice.amount, rice.unit, rice.name], [450, "g", "short grain rice"]);
+  assert.deepEqual(rice.volume, { amount: 2.5, unit: "cup" });
+  assert.equal(parseIngredientLine("1.5 (225g) cups all-purpose flour").amount, 225);
+  assert.equal(parseIngredientLine("2 (15 oz) cans black beans").amount, 30);
+  assert.equal(parseIngredientLine("2 chicken breasts (about 1 lb)").amount, 1);
+});
+
+test("fix round: .5 is a number, 0 means leave it out", () => {
+  assert.equal(parseQuantity(".5"), 0.5);
+  assert.equal(parseQuantity("0"), null);
+  for (const z of ["0", " 0 ", "0.0", ".0", "0."]) assert.equal(isZeroAmount(z), true, z);
+  for (const n of ["", ".", "0.1", ".5", "10"]) assert.equal(isZeroAmount(n), false, n);
+});
+
+test("fix round: described cups convert; a plain or packed cup wins", () => {
+  const sugar = [{ label: "1 cup unpacked", grams: 145 }, { label: "1 cup packed", grams: 220 }];
+  near(densityFromPortions(sugar)!, 220 / 236.5882365, 0.0001);
+  near(densityFromPortions([{ label: "1 cup grated", grams: 110 }])!, 110 / 236.5882365, 0.0001);
+  near(densityFromPortions([{ label: "1 cup chopped", grams: 128 }, { label: "1 cup", grams: 120 }])!, 120 / 236.5882365, 0.0001);
+  assert.equal(densityFromPortions([{ label: "1 serving", grams: 30 }, { label: "1 clove", grams: 3 }]), null);
+});
+
+test("fix round: Buy-as never suggests a cup, serving, clove or slice", () => {
+  const carrot = [{ label: "1 cup grated", grams: 110 }, { label: "1 small", grams: 50 }, { label: "1 medium", grams: 61 }];
+  assert.equal(defaultPackage("produce", carrot)?.label, "1 medium");
+  assert.equal(defaultPackage("produce", [{ label: "1 serving", grams: 85 }])?.label, "1 lb");
+  assert.equal(defaultPackage("meat_seafood", [{ label: "1 serving", grams: 114 }])?.label, "1 lb");
+  assert.equal(defaultPackage("produce", [{ label: "1 clove", grams: 3 }]), null);
+  assert.equal(defaultPackage("produce", [{ label: "5 slices (1\" dia)", grams: 11 }]), null);
+});
+
+test("fix round: a count the food can't measure leaves the unit unpicked", () => {
+  let n = 0;
+  const { draft } = buildDraft(
+    { title: "t", servings: 4, tags: [], ings: [
+      { f: "celery", amt: 2, unit: "each", each: ".", text: "2 celery ribs" },
+      { f: "celery", amt: null, unit: "g", text: "2 inch knob", check: "That number is a size; enter an amount" },
+      { f: "celery", amt: null, unit: "g", text: "celery to garnish" },
+    ] },
+    { celery: "id" },
+    new Map([["id", [{ label: "1 serving", grams: 85 }]]]),
+    () => String(n++),
+  );
+  assert.deepEqual(draft.rows.map((r) => r.unitKey), ["", "", "g"]);
 });

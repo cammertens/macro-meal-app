@@ -80,11 +80,13 @@ export function usePackage(opts: {
         {custom && (
           <div className="mt-2 flex gap-2">
             <input className={`${ui.input} mt-0`} type="number" inputMode="decimal" placeholder="e.g. 24" value={amount} onChange={(e) => setAmount(e.target.value)} />
-            <select className={`${ui.input} mt-0 w-24`} value={unit} onChange={(e) => setUnit(e.target.value as PkgUnit)}>
-              {units.map((u) => (
-                <option key={u} value={u}>{u}</option>
-              ))}
-            </select>
+            <div className="w-24 shrink-0">
+              <select className={`${ui.input} mt-0`} value={unit} onChange={(e) => setUnit(e.target.value as PkgUnit)}>
+                {units.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            </div>
           </div>
         )}
         <span className="mt-1 block text-xs text-stone-500">

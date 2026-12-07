@@ -4,7 +4,7 @@
 // confirms or changes them once per food.
 
 import type { Aisle } from "./foods";
-import { G_PER_LB, G_PER_OZ, ML_PER, densityFromPortions, isMass, parseQuantity, parseUnit, type Measure, type Portion } from "./units.ts";
+import { G_PER_LB, G_PER_OZ, ML_PER, densityFromPortions, type Measure, type Portion } from "./units.ts";
 
 export interface PackageOption {
   label: string;
@@ -51,12 +51,16 @@ function liquidOptions(aisle: Aisle): PackageOption[] {
   return aisle === "dairy_eggs" || aisle === "beverages" ? big : small;
 }
 
-/** Is this serving a volume measure ("1 cup", "2 tbsp")? */
-function isVolumePortion(label: string): boolean {
-  const m = label.trim().match(/^([\d.\/½¼¾⅓⅔⅛ ]+)\s+([a-zA-Z. ]+?)(?:,.*)?$/);
-  if (!m || !parseQuantity(m[1])) return false;
-  const u = parseUnit(m[2]);
-  return u !== null && !isMass(u);
+/** Parts of an item, or measures: nobody buys one of these. */
+const NOT_BUYABLE = /\b(cups?|tbsp|tablespoons?|tsp|teaspoons?|oz|ounces?|lbs?|pounds?|g|grams?|ml|servings?|slices?|strips?|rings?|cloves?|stalks?|sprigs?|leaf|leaves|wedges?)\b/i;
+const FRAGMENT = /\b(cloves?|slices?)\b/i;
+
+/** Servings that are one whole item you can buy ("1 medium", "1 chop"), medium first. */
+function piecePortions(portions: Portion[]): Portion[] {
+  const size = (l: string) => (/\bmedium\b/i.test(l) ? 0 : /\b(small|large|jumbo)\b/i.test(l) ? 2 : 1);
+  return portions
+    .filter((p) => /^1\s/.test(p.label.trim()) && !NOT_BUYABLE.test(p.label.replace(/\([^)]*\)/g, " ")))
+    .sort((a, b) => size(a.label) - size(b.label));
 }
 
 /**
@@ -69,12 +73,7 @@ export function packageOptions(aisle: Aisle, portions: Portion[], measure: Measu
   const out: PackageOption[] = [];
   const pieceAisle = aisle === "produce" || aisle === "bakery" || aisle === "meat_seafood";
   if (pieceAisle) {
-    for (const p of portions) {
-      if (!isVolumePortion(p.label) && !/^\d+(\.\d+)?\s*(g|oz|lb)\b/i.test(p.label)) {
-        out.push({ label: p.label.slice(0, 40), grams: p.grams });
-      }
-      if (out.length >= 2) break;
-    }
+    for (const p of piecePortions(portions).slice(0, 2)) out.push({ label: p.label.slice(0, 40), grams: p.grams });
   }
   out.push(...BY_WEIGHT[aisle]);
   const density = densityFromPortions(portions);
@@ -90,6 +89,9 @@ export function packageOptions(aisle: Aisle, portions: Portion[], measure: Measu
 /** The pre-picked default for a new food: the first suggestion. */
 export function defaultPackage(aisle: Aisle, portions: Portion[], measure: Measure = "g"): PackageOption | null {
   if (aisle === "other" || aisle === "household") return null;
+  // Produce listed by the clove or slice (garlic, ginger) isn't bought by the
+  // pound; leave it for the person rather than suggest something silly.
+  if (measure === "g" && aisle === "produce" && !piecePortions(portions).length && portions.some((p) => FRAGMENT.test(p.label))) return null;
   return packageOptions(aisle, portions, measure)[0] ?? null;
 }
 

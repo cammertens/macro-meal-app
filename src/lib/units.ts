@@ -57,17 +57,27 @@ export interface Portion {
   grams: number;
 }
 
-/** Grams per ml for a food, derived from any volume portion it has. */
+/**
+ * Grams per ml for a food, derived from its own volume portions. A plain
+ * "1 cup" wins; otherwise a described one ("1 cup packed", "1 cup grated"),
+ * preferring packed, then chopped.
+ */
 export function densityFromPortions(portions: Portion[]): number | null {
+  let best: { rank: number; density: number } | null = null;
   for (const p of portions) {
     const m = p.label.trim().match(/^([\d.\/]+)\s+(.+)$/);
     if (!m) continue;
     const qty = parseQuantity(m[1]);
-    // "1 cup, chopped" -> "cup"
-    const unit = parseUnit(m[2]) ?? parseUnit(m[2].split(",")[0]);
-    if (qty && unit && !isMass(unit)) return p.grams / (qty * ML_PER[unit]);
+    if (!qty) continue;
+    const rest = m[2].replace(/\([^)]*\)/g, " ").trim();
+    const words = rest.split(/[\s,]+/);
+    const plain = parseUnit(rest);
+    const unit = plain ?? parseUnit(words.slice(0, 2).join(" ")) ?? parseUnit(words[0] ?? "");
+    if (!unit || isMass(unit)) continue;
+    const rank = plain ? 0 : /\bpacked\b/i.test(rest) ? 1 : /\bchopped\b/i.test(rest) ? 2 : 3;
+    if (!best || rank < best.rank) best = { rank, density: p.grams / (qty * ML_PER[unit]) };
   }
-  return null;
+  return best?.density ?? null;
 }
 
 /**
@@ -90,7 +100,7 @@ export function parseQuantity(raw: string): number | null {
   if (!s) return null;
   let total = 0;
   for (const part of s.split(/\s+/)) {
-    if (/^\d+(\.\d+)?$/.test(part)) total += Number(part);
+    if (/^(\d+(\.\d+)?|\.\d+)$/.test(part)) total += Number(part);
     else if (/^\d+\/\d+$/.test(part)) {
       const [n, d] = part.split("/").map(Number);
       if (d === 0) return null;

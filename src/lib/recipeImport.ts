@@ -315,6 +315,15 @@ export function parseIngredientLine(raw: string): ParsedLine {
     }
   }
 
+  // "2.5 (450g) cups rice": the bracket is the weight of all 2.5 cups, so read
+  // the cups as the unit. ("1 (15 oz) can" stays a weight per can.)
+  const lead = amount != null ? rest.match(/^\([^)]*\)\s*/) : null;
+  if (lead) {
+    const next = rest.slice(lead[0].length).split(/\s+/).map((w) => w.replace(/[.,]$/, ""));
+    const u = parseUnit(next.slice(0, 2).join(" ")) ?? parseUnit(next[0] ?? "");
+    if (u === "cup" || u === "tbsp" || u === "tsp") rest = rest.slice(lead[0].length);
+  }
+
   const afterAmount = rest;
 
   // Unit: two words first ("fl oz"), then one.

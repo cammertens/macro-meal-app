@@ -59,6 +59,11 @@ export function ingredientGrams(amount: number, unit: UnitOption): number {
   return Math.round(amount * unit.gramsPer * 100) / 100;
 }
 
+/** "0", "0.0", ".0": the person means "leave this ingredient out". */
+export function isZeroAmount(raw: string): boolean {
+  return /^\s*(0+(\.0*)?|\.0+)\s*$/.test(raw);
+}
+
 /** 1.5 -> "1.5", 0.333 -> "0.33", 2 -> "2". */
 export function formatAmount(n: number): string {
   return String(Math.round(n * 100) / 100);

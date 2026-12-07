@@ -28,7 +28,7 @@ export async function findOnUsda(line: ParsedLine): Promise<ParsedUsdaFood | nul
   // Basic ingredients first; store products only if nothing basic fits.
   for (const branded of [0, 1]) {
     const body = await getJson(`/api/usda/search?q=${encodeURIComponent(q)}&branded=${branded}`);
-    const ranked = rankCandidates(line.name, (body?.hits ?? []) as UsdaSearchHit[]).slice(0, 3);
+    const ranked = rankCandidates(line.name, (body?.hits ?? []) as UsdaSearchHit[]).slice(0, 6); // stops at the first that can measure the line
     let fallback: ParsedUsdaFood | null = null;
     for (const hit of ranked) {
       const food = (await getJson(`/api/usda/food/${hit.fdcId}`))?.food as ParsedUsdaFood | undefined;

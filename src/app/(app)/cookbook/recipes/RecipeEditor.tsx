@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import { ui } from "@/lib/forms";
 import { formatQuantity, parseQuantity, type Measure, type Portion } from "@/lib/units";
 import {
-  CUISINES, PROTEINS, findUnit, formatAmount, ingredientGrams, parseTags, recipeMacros, recipeProblems,
+  CUISINES, PROTEINS, findUnit, formatAmount, ingredientGrams, isZeroAmount, parseTags, recipeMacros, recipeProblems,
   suggestProteins, titleCase, unitOptions, type UnitOption,
 } from "@/lib/recipes";
 
@@ -173,17 +173,20 @@ export default function RecipeEditor({
   const lines = d.rows.map((r) => {
     const food = foodById.get(r.foodId)!;
     const options = optionsFor(r.foodId);
-    const unit = options.find((o) => o.key === r.unitKey) ?? options[0];
+    // "" = the import couldn't use the recipe's unit: the person has to pick one.
+    const unit = r.unitKey === "" ? null : options.find((o) => o.key === r.unitKey) ?? options[0];
+    const zero = isZeroAmount(r.amount);
     const amount = parseQuantity(r.amount);
-    const grams = amount ? ingredientGrams(amount, unit) : null;
-    return { row: r, food, options, unit, amount, grams };
+    const grams = amount && unit ? ingredientGrams(amount, unit) : null;
+    return { row: r, food, options, unit, zero, amount, grams };
   });
+  const kept = lines.filter((l) => !l.zero); // 0 = left out when saved
   const servings = Number(d.servings);
   const macros = recipeMacros(
     lines.filter((l) => l.grams).map((l) => ({ grams: l.grams!, per100: l.food.per100 })),
     servings > 0 ? servings : 1,
   );
-  const suggested = suggestProteins(lines.map((l) => l.food.name));
+  const suggested = suggestProteins(kept.map((l) => l.food.name));
   const proteins = d.proteinsTouched ? d.proteins : suggested;
 
   // ---------- ingredient rows ----------
@@ -234,10 +237,11 @@ export default function RecipeEditor({
       title: d.title,
       baseServings: Number.isFinite(servings) ? servings : null,
       servingLabel: d.servingLabel,
-      ingredients: lines.map((l) => ({ foodId: l.row.foodId, amount: l.amount })),
+      ingredients: kept.map((l) => ({ foodId: l.row.foodId, amount: l.amount })),
       steps: d.steps,
       sourceUrl: d.sourceUrl,
     });
+    if (kept.some((l) => !l.unit)) p.push("Pick a unit for every ingredient.");
     if (proteins.length > 6) p.push("Pick at most 6 proteins.");
     if (d.cuisine.trim().length > 30) p.push("Cuisine is too long (30 characters max).");
     setProblems(p);
@@ -252,11 +256,11 @@ export default function RecipeEditor({
       p_tags: tagList,
       p_steps: d.steps,
       p_source_url: d.sourceUrl,
-      p_ingredients: lines.map((l) => ({
+      p_ingredients: kept.map((l) => ({
         food_id: l.row.foodId,
         amount_grams: l.grams,
         display_amount: l.amount,
-        display_unit: l.unit.label,
+        display_unit: l.unit!.label,
         original_text: l.row.originalText,
       })),
       p_proteins: proteins,
@@ -319,6 +323,12 @@ export default function RecipeEditor({
         </div>
 
         {lines.length === 0 && <p className="text-sm text-stone-500">No ingredients yet.</p>}
+        {lines.length > 0 && (
+          <p className="text-xs text-stone-500">
+            Amounts are for the <strong>whole recipe</strong>
+            {servings > 0 ? ` (${formatAmount(servings)} serving${servings === 1 ? "" : "s"})` : ""}. Enter 0 to leave one out.
+          </p>
+        )}
         <ul className="space-y-3">
           {lines.map((l, i) => (
             <li key={l.row.rowId} className="rounded-lg border border-stone-200 p-3">
@@ -336,33 +346,45 @@ export default function RecipeEditor({
               </div>
               {l.row.originalText && <p className="text-xs text-stone-500">Recipe said: {l.row.originalText}</p>}
               <div className="mt-2 flex gap-2">
-                <input
-                  className={`${ui.input} mt-0 w-24`}
-                  inputMode="decimal"
-                  placeholder="Amount"
-                  aria-label={`Amount of ${l.food.name}`}
-                  value={l.row.amount}
-                  onChange={(e) => updateRow(l.row.rowId, { amount: e.target.value })}
-                />
-                <select
-                  className={`${ui.input} mt-0 min-w-0 flex-1`}
-                  aria-label={`Unit for ${l.food.name}`}
-                  value={l.unit.key}
-                  onChange={(e) => updateRow(l.row.rowId, { unitKey: e.target.value })}
-                >
-                  {l.options.map((o) => (
-                    <option key={o.key} value={o.key}>
-                      {o.kind === "portion" ? `${o.label} (${Math.round(o.gramsPer)} ${l.food.measure === "ml" ? "mL" : "g"})` : o.label}
-                    </option>
-                  ))}
-                </select>
+                {/* Widths live on the wrappers: ui.input is always full width. */}
+                <div className="w-24 shrink-0">
+                  <input
+                    className={`${ui.input} mt-0`}
+                    inputMode="decimal"
+                    placeholder="Amount"
+                    aria-label={`Amount of ${l.food.name}`}
+                    value={l.row.amount}
+                    onChange={(e) => updateRow(l.row.rowId, { amount: e.target.value })}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <select
+                    className={`${ui.input} mt-0 ${l.unit ? "" : "border-amber-500"}`}
+                    aria-label={`Unit for ${l.food.name}`}
+                    value={l.unit?.key ?? ""}
+                    onChange={(e) => updateRow(l.row.rowId, { unitKey: e.target.value })}
+                  >
+                    {!l.unit && <option value="">Pick a unit</option>}
+                    {l.options.map((o) => (
+                      <option key={o.key} value={o.key}>
+                        {o.kind === "portion" ? `${o.label} (${Math.round(o.gramsPer)} ${l.food.measure === "ml" ? "mL" : "g"})` : o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <p className="mt-1 text-xs text-stone-500">
-                {l.grams
-                  ? `${formatQuantity(l.grams, l.food.measure, "us")} · ${Math.round((l.food.per100.kcal * l.grams) / 100)} kcal · P ${Math.round((l.food.per100.protein * l.grams) / 10) / 10}`
-                  : l.row.amount.trim()
-                    ? "Amount not understood. Use a number like 2, 1.5 or 1/2."
-                    : "Enter an amount."}
+              <p className={`mt-1 text-xs ${!l.zero && !l.unit ? "text-amber-800" : "text-stone-500"}`}>
+                {l.zero
+                  ? "0: this will be left out when you save."
+                  : !l.unit
+                    ? "Pick a unit. For a weight choose g or oz, and enter the weight, not the count."
+                    : l.grams
+                      ? `${formatQuantity(l.grams, l.food.measure, "us")} · ${Math.round((l.food.per100.kcal * l.grams) / 100)} kcal total${
+                          servings > 0 ? ` · ${Math.round((l.food.per100.kcal * l.grams) / 100 / servings)} per serving` : ""
+                        }`
+                      : l.row.amount.trim()
+                        ? "Amount not understood. Use a number like 2, 1.5 or 1/2."
+                        : "Enter an amount."}
               </p>
             </li>
           ))}
