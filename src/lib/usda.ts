@@ -7,6 +7,8 @@
 // foods have only these), 1003 protein, 1004 fat, 1005 carbs (by difference),
 // 1079 fiber.
 
+import type { Aisle } from "./foods";
+
 export const USDA_CREDIT = "Nutrition data: USDA FoodData Central";
 
 const N = { kcal: 1008, kcalAtwaterGeneral: 2047, kcalAtwaterSpecific: 2048, protein: 1003, fat: 1004, carbs: 1005, fiber: 1079 } as const;
@@ -28,6 +30,9 @@ export interface UsdaPortion {
 
 export interface ParsedUsdaFood {
   fdcId: number;
+  /** Best-guess grocery aisle from USDA's food category; the person can change it. */
+  aisleGuess: Aisle;
+  category: string | null;
   name: string;
   brand: string | null;
   dataType: string;
@@ -141,6 +146,40 @@ function portionLabel(p: Json): string | null {
   return parts.trim() || null;
 }
 
+// ---------- aisle from USDA category ----------
+// SR Legacy / Foundation use food groups ("Poultry Products", "Spices and
+// Herbs"); branded foods use store categories ("Chips, Pretzels & Snacks").
+// First match wins, so the order matters (e.g. "Breakfast Cereals" before
+// "Cereal Grains and Pasta", "Sausages" before "meat").
+const AISLE_RULES: [RegExp, Aisle][] = [
+  [/\bfrozen\b/, "frozen"],
+  [/\bbreakfast\b|\bcereals?\b(?!.*\bgrain)/, "breakfast"],
+  [/\bsausages?\b|\bluncheon\b|\bdeli\b|\bhot dogs?\b/, "deli"],
+  [/\bpoultry\b|\bchicken\b|\bturkey\b|\bbeef\b|\bpork\b|\blamb\b|\bveal\b|\bgame\b|\bfinfish\b|\bshellfish\b|\bfish\b|\bseafood\b|\bmeats?\b/, "meat_seafood"],
+  [/\bsoups?\b|\bcanned\b/, "canned"],
+  [/\bsauces?\b|\bgrav(y|ies)\b|\bcondiments?\b|\bdressings?\b|\bketchup\b|\bmayonnaise\b|\bmustard\b|\bsalsa\b/, "condiments"],
+  [/\bdairy\b|\beggs?\b|\bcheeses?\b|\bmilk\b|\byogurts?\b|\bbutter\b|\bcream\b/, "dairy_eggs"],
+  [/\bspices?\b|\bherbs?\b|\bseasonings?\b|\bbaking\b|\bflours?\b|\bsugars?\b/, "baking_spices"],
+  [/\bchips?\b|\bsnacks?\b|\bcookies?\b|\bcand(y|ies)\b|\bcrackers?\b|\bpretzels?\b|\bsweets\b|\bpopcorn\b/, "snacks"],
+  [/\bbreads?\b|\bbaked\b|\bbakery\b|\bbuns?\b|\btortillas?\b|\bbagels?\b/, "bakery"],
+  [/\bfruits?\b|\bvegetables?\b|\bproduce\b|\bsalads?\b/, "produce"],
+  [/\bbeverages?\b|\bdrinks?\b|\bjuices?\b|\bsodas?\b|\bcoffee\b|\btea\b|\bwater\b/, "beverages"],
+  [/\bpasta\b|\bgrains?\b|\brice\b|\blegumes?\b|\bbeans?\b|\bnuts?\b|\bseeds?\b|\boils?\b|\bfats\b/, "pantry"],
+];
+
+export function aisleFromCategory(category: string | null): Aisle {
+  if (!category) return "other";
+  const c = category.toLowerCase();
+  if (/\bfast foods?\b|\brestaurant\b/.test(c)) return "other";
+  for (const [re, aisle] of AISLE_RULES) if (re.test(c)) return aisle;
+  return "other";
+}
+
+function categoryOf(j: Json): string | null {
+  if (isObj(j.foodCategory)) return strOrNull(j.foodCategory.description);
+  return strOrNull(j.foodCategory) ?? strOrNull(j.brandedFoodCategory);
+}
+
 // ---------- public parsers ----------
 
 /** GET /v1/food/{fdcId} -> what we'd save. */
@@ -188,7 +227,8 @@ export function parseUsdaFood(json: unknown): ParsedUsdaFood {
     for (const p of j.foodPortions) if (isObj(p)) add(portionLabel(p), numOrNull(p.gramWeight));
   }
 
-  return { fdcId, name, brand, dataType, per100, portions, issues, notes };
+  const category = categoryOf(j);
+  return { fdcId, aisleGuess: aisleFromCategory(category), category, name, brand, dataType, per100, portions, issues, notes };
 }
 
 /** GET /v1/foods/search -> short list for picking. */

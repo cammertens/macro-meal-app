@@ -134,7 +134,7 @@ function UsdaReview(props: {
   const { food } = props;
   const [name, setName] = useState(food.name);
   const [brand, setBrand] = useState(food.brand ?? "");
-  const [aisle, setAisle] = useState<Aisle>("other");
+  const [aisle, setAisle] = useState<Aisle>(food.aisleGuess);
   const servingIdx = food.portions.findIndex((p) => p.isServing);
   const [defaultIdx, setDefaultIdx] = useState(servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1);
   const pkg = usePackage({ aisle, portions: food.portions });
@@ -216,6 +216,9 @@ function UsdaReview(props: {
       </div>
 
       <AisleSelect value={aisle} onChange={setAisle} />
+      {food.category && aisle === food.aisleGuess && food.aisleGuess !== "other" && (
+        <p className="-mt-2 text-xs text-stone-500">Picked from USDA&apos;s category ({food.category}). Change it if your store differs.</p>
+      )}
       {pkg.field}
 
       <button className={ui.button} disabled={busy || blocked} onClick={save}>{busy ? "Saving…" : "Save food"}</button>

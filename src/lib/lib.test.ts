@@ -10,7 +10,7 @@ import {
   ftInToCm, cmToFtIn, lbToKg, kgToLb,
 } from "./units.ts";
 import { localDateString } from "./dates.ts";
-import { parseUsdaFood, parseUsdaSearch, tidyName, nutrientMap } from "./usda.ts";
+import { parseUsdaFood, parseUsdaSearch, tidyName, nutrientMap, aisleFromCategory } from "./usda.ts";
 import { servingToPer100, macrosFor, UNKNOWN_ITEM_GRAMS } from "./foods.ts";
 import { packageOptions, defaultPackage, packageText } from "./packages.ts";
 import { solvePortions, checkDay } from "./solver.ts";
@@ -291,4 +291,22 @@ test("package suggestions by aisle, by the piece, and liquids only with a densit
   near(gal.grams, 244 * 16, 0.2);            // 16 cups in a gallon
 
   assert.equal(packageText(2, "1 lb"), "2 × 1 lb");
+});
+
+test("aisle guessed from USDA categories", () => {
+  const cases: [string | null, string][] = [
+    ["Poultry Products", "meat_seafood"], ["Beef Products", "meat_seafood"], ["Finfish and Shellfish Products", "meat_seafood"],
+    ["Sausages and Luncheon Meats", "deli"], ["Dairy and Egg Products", "dairy_eggs"], ["Spices and Herbs", "baking_spices"],
+    ["Breakfast Cereals", "breakfast"], ["Cereal Grains and Pasta", "pantry"], ["Fats and Oils", "pantry"],
+    ["Legumes and Legume Products", "pantry"], ["Vegetables and Vegetable Products", "produce"], ["Fruits and Fruit Juices", "produce"],
+    ["Baked Products", "bakery"], ["Soups, Sauces, and Gravies", "canned"], ["Beverages", "beverages"], ["Sweets", "snacks"],
+    ["Fast Foods", "other"], ["Restaurant Foods", "other"], [null, "other"],
+    // branded store categories
+    ["Chips, Pretzels & Snacks", "snacks"], ["Frozen Dinners & Entrees", "frozen"], ["Cheese", "dairy_eggs"],
+    ["Ketchup, Mustard, BBQ & Cheese Sauce", "condiments"], ["Breads & Buns", "bakery"], ["Steak Sauce", "condiments"],
+  ];
+  for (const [cat, aisle] of cases) assert.equal(aisleFromCategory(cat), aisle, String(cat));
+  const f = parseUsdaFood({ fdcId: 7, dataType: "SR Legacy", description: "Chicken", foodCategory: { description: "Poultry Products" },
+    foodNutrients: [nd(1008, 120, "kcal"), nd(1003, 22), nd(1004, 2), nd(1005, 0)] });
+  assert.equal(f.aisleGuess, "meat_seafood");
 });
