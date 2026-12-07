@@ -137,7 +137,7 @@ function UsdaReview(props: {
   const [aisle, setAisle] = useState<Aisle>("other");
   const servingIdx = food.portions.findIndex((p) => p.isServing);
   const [defaultIdx, setDefaultIdx] = useState(servingIdx >= 0 ? servingIdx : food.portions.length ? 0 : -1);
-  const pkg = usePackage();
+  const pkg = usePackage({ aisle, portions: food.portions });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
 
@@ -245,7 +245,11 @@ function ManualAdd({ householdId }: { householdId: string }) {
   const [fat, setFat] = useState("");
   const [carbs, setCarbs] = useState("");
   const [fiber, setFiber] = useState("");
-  const pkg = usePackage();
+  const sg = num(servingGrams);
+  const pkg = usePackage({
+    aisle,
+    portions: basis === "serving" && sg !== null && !Number.isNaN(sg) && sg > 0 && servingLabel.trim() ? [{ label: servingLabel, grams: sg }] : [],
+  });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<SaveResult | null>(null);
 

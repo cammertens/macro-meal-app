@@ -3,6 +3,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { AISLES, type Aisle } from "@/lib/foods";
+import { defaultPackage, packageOptions, type PackageOption } from "@/lib/packages";
+import type { Portion } from "@/lib/units";
 import { G_PER_LB, G_PER_OZ } from "@/lib/units";
 import { num, ui } from "@/lib/forms";
 import type { SaveResult } from "./saveFood";
@@ -10,30 +12,82 @@ import type { SaveResult } from "./saveFood";
 type PkgUnit = "oz" | "lb" | "g";
 const PKG_G: Record<PkgUnit, number> = { oz: G_PER_OZ, lb: G_PER_LB, g: 1 };
 
-/** Optional "what the store sells it in", used to round the grocery list. */
-export function usePackage(initial?: { grams: number | null; label: string | null }) {
-  // Re-read "16 oz" style labels; otherwise show the grams.
-  const m = initial?.label?.match(/^([\d.]+)\s*(oz|lb|g)$/);
-  const [amount, setAmount] = useState(m ? m[1] : initial?.grams != null ? String(initial.grams) : "");
-  const [unit, setUnit] = useState<PkgUnit>(m ? (m[2] as PkgUnit) : initial?.grams != null ? "g" : "oz");
+/**
+ * "Buy as": what the store sells this food in, so the grocery list rounds to
+ * whole packages ("2 × 1 lb"). New foods start on the most common size for
+ * their aisle; the person can tap another size, type their own, or pick none.
+ */
+export function usePackage(opts: {
+  aisle: Aisle;
+  portions: Portion[];
+  initial?: { grams: number | null; label: string | null };
+}) {
+  const isNew = opts.initial === undefined;
+  const [choice, setChoice] = useState<PackageOption | null>(
+    !isNew && opts.initial!.grams != null
+      ? { label: opts.initial!.label ?? `${opts.initial!.grams} g`, grams: opts.initial!.grams }
+      : null,
+  );
+  // Until the person picks something, a new food follows its aisle's default.
+  const [touched, setTouched] = useState(!isNew);
+  const [custom, setCustom] = useState(false);
+  const [amount, setAmount] = useState("");
+  const [unit, setUnit] = useState<PkgUnit>("oz");
+
+  const options = packageOptions(opts.aisle, opts.portions);
+  const auto = isNew && !touched ? defaultPackage(opts.aisle, opts.portions) : null;
+  const current = custom ? null : touched ? choice : auto;
+
   const a = num(amount);
-  const valid = a !== null && !Number.isNaN(a) && a > 0;
+  const customValid = a !== null && !Number.isNaN(a) && a > 0;
+  const result = custom
+    ? customValid
+      ? { grams: Math.round(a * PKG_G[unit] * 10) / 10, label: `${a} ${unit}` }
+      : { grams: null, label: null }
+    : { grams: current?.grams ?? null, label: current?.label ?? null };
+
+  const pick = (o: PackageOption | null) => {
+    setTouched(true);
+    setCustom(false);
+    setChoice(o);
+  };
+  const chip = (active: boolean) =>
+    `rounded-full border px-3 py-1 text-sm ${active ? "border-brand bg-brand-soft text-brand" : "border-stone-300 text-stone-700"}`;
+
   return {
-    grams: valid ? Math.round(a * PKG_G[unit] * 10) / 10 : null,
-    label: valid ? `${a} ${unit}` : null,
-    bad: a !== null && !valid,
+    grams: result.grams,
+    label: result.label,
+    bad: custom && a !== null && !customValid,
     field: (
       <div>
-        <span className={ui.label}>Package size (optional)</span>
-        <div className="mt-1 flex gap-2">
-          <input className={`${ui.input} mt-0`} type="number" inputMode="decimal" placeholder="e.g. 16" value={amount} onChange={(e) => setAmount(e.target.value)} />
-          <select className={`${ui.input} mt-0 w-24`} value={unit} onChange={(e) => setUnit(e.target.value as PkgUnit)}>
-            <option value="oz">oz</option>
-            <option value="lb">lb</option>
-            <option value="g">g</option>
-          </select>
+        <span className={ui.label}>Buy as</span>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {options.map((o) => (
+            <button key={o.label} type="button" className={chip(!custom && current?.label === o.label)} onClick={() => pick(o)}>
+              {o.label}
+            </button>
+          ))}
+          {current && !options.some((o) => o.label === current.label) && !custom && (
+            <span className={chip(true)}>{current.label}</span>
+          )}
+          <button type="button" className={chip(custom)} onClick={() => { setTouched(true); setCustom(true); }}>Other size</button>
+          <button type="button" className={chip(!custom && current === null)} onClick={() => pick(null)}>Not sure</button>
         </div>
-        <span className="mt-1 block text-xs text-stone-500">Lets the grocery list round up to whole packages.</span>
+        {custom && (
+          <div className="mt-2 flex gap-2">
+            <input className={`${ui.input} mt-0`} type="number" inputMode="decimal" placeholder="e.g. 24" value={amount} onChange={(e) => setAmount(e.target.value)} />
+            <select className={`${ui.input} mt-0 w-24`} value={unit} onChange={(e) => setUnit(e.target.value as PkgUnit)}>
+              <option value="oz">oz</option>
+              <option value="lb">lb</option>
+              <option value="g">g</option>
+            </select>
+          </div>
+        )}
+        <span className="mt-1 block text-xs text-stone-500">
+          {current === null && !custom
+            ? "Without a size, the grocery list shows the exact amount instead of packages."
+            : "The grocery list rounds up to whole packages. Sizes are common US sizes; pick what your store sells."}
+        </span>
       </div>
     ),
   };

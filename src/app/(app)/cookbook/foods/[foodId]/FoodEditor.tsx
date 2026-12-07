@@ -49,7 +49,11 @@ export default function FoodEditor({ food, portions, householdId }: { food: Food
   const [brand, setBrand] = useState(food.brand ?? "");
   const [aisle, setAisle] = useState<Aisle>(food.aisle);
   const [restaurant, setRestaurant] = useState(food.groceryExclude);
-  const pkg = usePackage({ grams: food.packageGrams, label: food.packageLabel });
+  const pkg = usePackage({
+    aisle,
+    portions: portions.map((p) => ({ label: p.label, grams: p.grams })),
+    initial: { grams: food.packageGrams, label: food.packageLabel },
+  });
 
   async function saveDetails() {
     if (!name.trim()) return setMsg({ section: "details", text: "Give it a name.", ok: false });

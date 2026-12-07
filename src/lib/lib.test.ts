@@ -12,6 +12,7 @@ import {
 import { localDateString } from "./dates.ts";
 import { parseUsdaFood, parseUsdaSearch, tidyName, nutrientMap } from "./usda.ts";
 import { servingToPer100, macrosFor, UNKNOWN_ITEM_GRAMS } from "./foods.ts";
+import { packageOptions, defaultPackage, packageText } from "./packages.ts";
 import { solvePortions, checkDay } from "./solver.ts";
 
 const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
@@ -270,4 +271,24 @@ test("label serving -> per 100 g, and back", () => {
   const big = servingToPer100({ grams: UNKNOWN_ITEM_GRAMS, kcal: 1800, protein: 90, fat: 80, carbs: 180 });
   assert.ok(big.kcal <= 900 && big.protein + big.fat + big.carbs <= 101);
   assert.equal(macrosFor(big, UNKNOWN_ITEM_GRAMS).kcal, 1800);
+});
+
+// ---------- "buy as" package suggestions ----------
+test("package suggestions by aisle, by the piece, and liquids only with a density", () => {
+  assert.equal(defaultPackage("meat_seafood", [])!.label, "1 lb");
+  assert.equal(defaultPackage("baking_spices", [])!.label, "2 oz");
+  assert.equal(defaultPackage("other", []), null);
+
+  // produce with a USDA piece serving: "by the piece" comes first; cups are not a piece
+  const onion = packageOptions("produce", [{ label: "1 cup, chopped", grams: 160 }, { label: "1 medium", grams: 110 }]);
+  assert.deepEqual(onion[0], { label: "1 medium", grams: 110 });
+  assert.ok(!onion.some((o) => o.label.startsWith("1 cup")));
+
+  // milk: gallon only appears when a cup weight gives a density
+  assert.ok(!packageOptions("dairy_eggs", []).some((o) => o.label === "1 gal"));
+  const milk = packageOptions("dairy_eggs", [{ label: "1 cup", grams: 244 }]);
+  const gal = milk.find((o) => o.label === "1 gal")!;
+  near(gal.grams, 244 * 16, 0.2);            // 16 cups in a gallon
+
+  assert.equal(packageText(2, "1 lb"), "2 × 1 lb");
 });

@@ -59,7 +59,8 @@ export function densityFromPortions(portions: Portion[]): number | null {
     const m = p.label.trim().match(/^([\d.\/]+)\s+(.+)$/);
     if (!m) continue;
     const qty = parseQuantity(m[1]);
-    const unit = parseUnit(m[2]);
+    // "1 cup, chopped" -> "cup"
+    const unit = parseUnit(m[2]) ?? parseUnit(m[2].split(",")[0]);
     if (qty && unit && !isMass(unit)) return p.grams / (qty * ML_PER[unit]);
   }
   return null;
