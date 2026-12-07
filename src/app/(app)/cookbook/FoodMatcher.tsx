@@ -37,6 +37,7 @@ export default function FoodMatcher(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mineQ, setMineQ] = useState("");
+  const [more, setMore] = useState<{ q: string; branded: boolean; page: number; total: number; hasMore: boolean } | null>(null);
 
   async function search(e?: React.FormEvent) {
     e?.preventDefault();
@@ -47,7 +48,28 @@ export default function FoodMatcher(props: {
       const res = await fetch(`/api/usda/search?q=${encodeURIComponent(q.trim())}&branded=${branded ? 1 : 0}`);
       const body = await res.json();
       if (!res.ok) setError(body.error ?? "Search failed.");
-      else setHits(body.hits);
+      else {
+        setHits(body.hits);
+        setMore({ q: q.trim(), branded, page: 1, total: body.total, hasMore: body.hasMore });
+      }
+    } catch {
+      setError("Couldn't reach the server. Check your connection.");
+    }
+    setBusy(false);
+  }
+
+  async function showMore() {
+    if (!more) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/usda/search?q=${encodeURIComponent(more.q)}&branded=${more.branded ? 1 : 0}&page=${more.page + 1}`);
+      const body = await res.json();
+      if (!res.ok) setError(body.error ?? "Search failed.");
+      else {
+        setHits((old) => [...(old ?? []), ...(body.hits as UsdaSearchHit[]).filter((h) => !old?.some((o) => o.fdcId === h.fdcId))]);
+        setMore({ ...more, page: more.page + 1, total: body.total, hasMore: body.hasMore });
+      }
     } catch {
       setError("Couldn't reach the server. Check your connection.");
     }
@@ -149,6 +171,11 @@ export default function FoodMatcher(props: {
             </li>
           ))}
         </ul>
+      )}
+      {hits && hits.length > 0 && more?.hasMore && (
+        <button type="button" className={ui.ghost} disabled={busy} onClick={showMore}>
+          Show more ({hits.length} of {more.total})
+        </button>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <Link className="text-brand underline" href={`/cookbook/foods/new?returnTo=${encodeURIComponent(props.returnTo)}`}>

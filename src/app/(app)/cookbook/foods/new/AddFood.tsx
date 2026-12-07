@@ -45,6 +45,7 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<ParsedUsdaFood | null>(null);
   const searchId = useRef(0);
+  const [more, setMore] = useState<{ q: string; branded: boolean; page: number; total: number; hasMore: boolean } | null>(null);
 
   async function search(e?: React.FormEvent) {
     e?.preventDefault();
@@ -58,7 +59,30 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
       const body = await res.json();
       if (id !== searchId.current) return;
       if (!res.ok) setError(body.error ?? "Search failed.");
-      else setHits(body.hits);
+      else {
+        setHits(body.hits);
+        setMore({ q: q.trim(), branded, page: 1, total: body.total, hasMore: body.hasMore });
+      }
+    } catch {
+      setError("Couldn't reach the server. Check your connection.");
+    }
+    setBusy(false);
+  }
+
+  async function showMore() {
+    if (!more) return;
+    const id = searchId.current;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/usda/search?q=${encodeURIComponent(more.q)}&branded=${more.branded ? 1 : 0}&page=${more.page + 1}`);
+      const body = await res.json();
+      if (id !== searchId.current) return;
+      if (!res.ok) setError(body.error ?? "Search failed.");
+      else {
+        setHits((old) => [...(old ?? []), ...(body.hits as UsdaSearchHit[]).filter((h) => !old?.some((o) => o.fdcId === h.fdcId))]);
+        setMore({ ...more, page: more.page + 1, total: body.total, hasMore: body.hasMore });
+      }
     } catch {
       setError("Couldn't reach the server. Check your connection.");
     }
@@ -93,7 +117,7 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
   return (
     <div className={ui.card}>
       <form onSubmit={search} className="space-y-3">
-        <input className={ui.input} placeholder="e.g. chicken breast raw" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className={ui.input} placeholder="Name, brand or barcode number" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={branded} onChange={(e) => setBranded(e.target.checked)} />
           Store brands and packaged foods
@@ -120,6 +144,12 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
             </li>
           ))}
         </ul>
+      )}
+      {hits && hits.length > 0 && more && (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <p className="text-xs text-stone-500">Showing {hits.length} of {Math.max(more.total, hits.length)}</p>
+          {more.hasMore && <button type="button" className={ui.ghost} disabled={busy} onClick={showMore}>Show more</button>}
+        </div>
       )}
       <p className="mt-3 text-xs text-stone-400">{USDA_CREDIT}</p>
     </div>
