@@ -8,6 +8,11 @@ export interface Entry {
   servings: number | string | null;
   quantity_grams: number | string | null;
   eaten_at: string | null;
+  skipped_at: string | null;
+  eaten_kcal: number | string | null;
+  eaten_protein_g: number | string | null;
+  eaten_fat_g: number | string | null;
+  eaten_carbs_g: number | string | null;
   saved_meal_id: string | null;
   group_id: string | null;
   part_mode: string | null;

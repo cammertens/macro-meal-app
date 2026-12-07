@@ -419,6 +419,23 @@ select t_assert((select count(*) from meal_plan_entries where plan_date between 
 delete from saved_meals where id = pg_temp.v('meal');
 select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-02') = 4, 'deleting a meal keeps what was planned');
 
+-- ---------- tracking: confirm and skip ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+create temp table t_before as select food_id, needed_grams from grocery_needs(date '2027-01-04', date '2027-01-07');
+select t_assert((select count(*) from t_before) > 0, 'there is something to shop for');
+update meal_plan_entries set skipped_at = now() where plan_date between '2027-01-04' and '2027-01-07' and eaten_at is null;
+select t_assert((select count(*) from meal_plan_nutrition where plan_date between '2027-01-04' and '2027-01-07' and not is_eaten) = 0, 'skipped meals stop counting');
+select t_assert(coalesce((select sum(needed_grams) from grocery_needs(date '2027-01-04', date '2027-01-07')), 0) < (select sum(needed_grams) from t_before), 'skipped meals leave the grocery list');
+select t_expect_error($$update meal_plan_entries set eaten_at = now() where skipped_at is not null$$, 'a meal cannot be both eaten and skipped');
+update meal_plan_entries set skipped_at = null, eaten_at = now() where plan_date between '2027-01-04' and '2027-01-07';
+select t_assert((select count(*) from meal_plan_entries where plan_date between '2027-01-04' and '2027-01-07' and eaten_kcal is null) = 0, 'confirming saves the macros');
+update meal_plan_entries set eaten_at = null where plan_date between '2027-01-04' and '2027-01-07';
+select t_as('00000000-0000-0000-0000-00000000000e');
+update meal_plan_entries set skipped_at = now();
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select count(*) from meal_plan_entries where skipped_at is not null) = 0, 'outsider cannot skip meals');
+drop table t_before;
+
 -- ---------- foods sold as a loaf, can, pack ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 update foods set pack_name = 'box', pack_count = 8, pack_item = 'serving' where name = 'Pasta, dry';

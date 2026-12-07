@@ -1,9 +1,24 @@
-import { getCurrentMember } from "@/lib/supabase/server";
-import Placeholder from "@/components/Placeholder";
+import { createClient, getCurrentMember } from "@/lib/supabase/server";
+import { loadMealData } from "../cookbook/meals/loadMeals";
+import Dashboard from "./Dashboard";
 
 export default async function HomePage() {
+  const supabase = await createClient();
   const { member } = await getCurrentMember();
+  const [data, slots, household] = await Promise.all([
+    loadMealData(),
+    supabase.from("meal_slots").select("id, name, position").order("position"),
+    supabase.from("households").select("week_start_day").maybeSingle(),
+  ]);
+  if (slots.error) throw new Error(slots.error.message);
   return (
-    <Placeholder title={`Hi, ${member?.display_name ?? ""}`} phase="phase 3: today's macros, net calories, meal cards and quick workout log" />
+    <Dashboard
+      meals={data.meals}
+      sources={data.sources}
+      members={data.members}
+      slots={(slots.data ?? []) as { id: string; name: string }[]}
+      weekStartDay={Number(household.data?.week_start_day ?? 0)}
+      meId={member?.id ?? ""}
+    />
   );
 }

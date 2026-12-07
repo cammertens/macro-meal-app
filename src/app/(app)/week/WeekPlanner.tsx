@@ -11,12 +11,14 @@ import { leftText, macroText, nearestChoice, plateMacros, portionChoices } from 
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
 import { balanceDates, type BalanceMeal, type BalanceSource } from "@/lib/balancePlan";
 import type { Tolerance } from "@/lib/solver";
+import MealChecks from "@/components/MealChecks";
+import { stateOf, stateUpdate, totalOf } from "@/lib/tracking";
 import AddPanel from "./AddPanel";
 import BalancePanel, { type PersonBalance } from "./BalancePanel";
 import type { DailyItem, Entry, Slot } from "./types";
 
 const COLUMNS =
-  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id";
+  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id, skipped_at, eaten_kcal, eaten_protein_g, eaten_fat_g, eaten_carbs_g";
 
 export default function WeekPlanner({
   meals, sources, members, slots, weekStartDay, householdId, unitSystem, tolerance,
@@ -117,7 +119,7 @@ export default function WeekPlanner({
     const people = members.map((person): PersonBalance => {
       const { kcal, protein, fat, carbs } = person.targets;
       if (kcal == null) return { name: person.name, note: "No calorie target set.", result: null };
-      const mine = entries.filter((e) => e.member_id === person.id);
+      const mine = entries.filter((e) => e.member_id === person.id && !e.skipped_at);
       if (!mine.some((e) => e.plan_date === date)) return { name: person.name, note: "Nothing planned this day.", result: null };
       const dinnerMeal = (d: string) => mine.find((e) => e.plan_date === d && e.slot_id === dinner?.id && e.saved_meal_id)?.saved_meal_id;
       const shared = dinnerMeal(date);
@@ -215,7 +217,8 @@ export default function WeekPlanner({
 
       {!loading && members.map((person) => {
         const mine = dayEntries.filter((e) => e.member_id === person.id);
-        const total = plateMacros(mine.flatMap(partOf), 1);
+        const per1 = (key: string) => byKey.get(key)?.per1;
+        const total = totalOf(mine, per1);
         const left = leftText(person.targets, total);
         return (
           <div key={person.id} className={`${ui.card} space-y-3`}>
@@ -244,19 +247,24 @@ export default function WeekPlanner({
                       return (
                         <li key={first.group_id ?? first.id} className="py-2">
                           <div className="flex items-start justify-between gap-2">
-                            <span className="text-sm font-medium">
+                            <span className={`text-sm font-medium ${stateOf(g) === "skipped" ? "text-stone-400 line-through" : ""}`}>
                               {title}
                               {first.daily_item_id && <span className="font-normal text-stone-400"> · daily</span>}
                             </span>
                             <button type="button" aria-label={`Remove ${title} for ${person.name}`} className="px-1 text-red-600" disabled={busy}
                               onClick={() => removeEntries(g.map((e) => e.id))}>✕</button>
                           </div>
-                          <p className="text-xs text-stone-500">{macroText(plateMacros(g.flatMap(partOf), 1))}</p>
+                          <p className="text-xs text-stone-500">{stateOf(g) === "skipped" ? "Skipped: not counted" : macroText(totalOf(g, per1))}</p>
                           <ul className="text-xs text-stone-500">
                             {g.map((e) => (
                               <li key={e.id}>{amountOf(e)}{g.length > 1 || meal ? ` · ${byKey.get(keyOf(e))?.name ?? "Unknown"}` : ""}</li>
                             ))}
                           </ul>
+                          {date <= today && (
+                            <MealChecks state={stateOf(g)} name={title} busy={busy}
+                              onSet={(to) => run(() => createClient().from("meal_plan_entries")
+                                .update(stateUpdate(to, new Date().toISOString())).in("id", g.map((e) => e.id)))} />
+                          )}
                           {meal && first.group_id && portion != null && (
                             <label className="mt-1 flex items-center gap-2 text-xs">
                               {countPart ? "How many" : "Portion"}
