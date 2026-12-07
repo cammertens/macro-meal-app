@@ -48,7 +48,7 @@ export function buildPrompt(args: {
   }));
   return [
     "You choose meals for a home meal plan. Use ONLY meals from the list, by id.",
-    "A \"full meal\" is a whole plate this household saved. Always prefer it over a \"single recipe\" of the same food; use a single recipe only when no full meal fits.",
+    "A \"full meal\" is a whole plate this household saved. When a full meal and a \"single recipe\" are the same dish, pick the full meal. Single recipes are still dinners: use them to fill any other day asked for, and do not leave a day empty while there are unused ones.",
     `Days: ${args.dayNames.map((d, i) => `${i + 1}=${d}`).join(", ")}.`,
     `Meal times: ${args.slots.join(", ")}. Plan Dinner unless the request asks for other meal times.`,
     args.twoNights ? "Each dinner covers two days in a row (leftovers), unless the request says otherwise." : "",
