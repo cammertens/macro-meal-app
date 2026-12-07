@@ -419,6 +419,17 @@ select t_assert((select count(*) from meal_plan_entries where plan_date between 
 delete from saved_meals where id = pg_temp.v('meal');
 select t_assert((select count(*) from meal_plan_entries where plan_date = '2027-03-02') = 4, 'deleting a meal keeps what was planned');
 
+-- ---------- change what to buy for a trip ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into grocery_checks (household_id, list_start, food_id, buy_text, needed)
+select private.my_household_id(), '2027-02-01', id, '1 box', 500 from foods where name = 'Pasta, dry';
+select t_assert((select buy_text from grocery_checks where list_start = '2027-02-01') = '1 box', 'amount can be changed without ticking');
+select t_expect_error($$update grocery_checks set buy_text = null where list_start = '2027-02-01'$$, 'an empty check row is refused');
+select t_as('00000000-0000-0000-0000-00000000000e');
+update grocery_checks set buy_text = '99 boxes';
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select buy_text from grocery_checks where list_start = '2027-02-01') = '1 box', 'outsider cannot change the amount');
+
 -- ---------- tracking: confirm and skip ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 create temp table t_before as select food_id, needed_grams from grocery_needs(date '2027-01-04', date '2027-01-07');

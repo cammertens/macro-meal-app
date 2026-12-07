@@ -18,6 +18,8 @@ test("a ticked item comes back when the plan needs more", () => {
   assert.equal(itemState(500, { status: "bought", needed: 500 }), "bought");
   assert.equal(itemState(400, { status: "have", needed: 500 }), "have");
   assert.equal(itemState(900, { status: "bought", needed: 500 }), "more");
+  // Only the amount was changed: still to buy.
+  assert.equal(itemState(500, { status: null, needed: 500 }), "buy");
 });
 
 const g = (n: number) => `${Math.round(n)} g`;

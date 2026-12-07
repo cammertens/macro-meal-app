@@ -8,6 +8,7 @@ import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay } from "@/lib/plan";
 import { formatQuantity, type Measure, type UnitSystem } from "@/lib/units";
 import { itemPortion } from "@/lib/packages";
+import ItemEditor, { type FoodForEdit } from "./ItemEditor";
 import { buyText, defaultFrom, itemState, listKey, type ItemState, type SoldAs, type Trip } from "@/lib/grocery";
 
 interface Item {
@@ -18,11 +19,20 @@ interface Item {
   sold: SoldAs;
   leftover: number;
   state: ItemState;
+  status: "have" | "bought" | null;
+  buyText: string | null;
+  food: FoodForEdit;
 }
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export default function GroceryList({ householdId, unitSystem }: { householdId: string; unitSystem: UnitSystem }) {
+export default function GroceryList({ householdId, unitSystem, refreshKey = 0 }: {
+  householdId: string;
+  unitSystem: UnitSystem;
+  /** Bump to re-add the list after the plan changes elsewhere on the page. */
+  refreshKey?: number;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
   const [today, setToday] = useState<string | null>(null);
   const [trip, setTrip] = useState<Trip | null>(null);
   const [from, setFrom] = useState<string | null>(null);
@@ -59,8 +69,8 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
     }
     const [needs, checks, foods] = await Promise.all([
       supabase.rpc("grocery_needs", { p_start_date: from, p_end_date: through }),
-      supabase.from("grocery_checks").select("food_id, status, needed").eq("list_start", key),
-      supabase.from("foods").select("id, brand, measure, pack_name, pack_count, pack_item, package_grams, food_portions(label, grams)"),
+      supabase.from("grocery_checks").select("food_id, status, needed, buy_text").eq("list_start", key),
+      supabase.from("foods").select("id, brand, measure, aisle, pack_name, pack_count, pack_item, package_grams, package_label, food_portions(label, grams)"),
     ]);
     const failed = needs.error ?? checks.error ?? foods.error;
     if (failed) return setError(failed.message);
@@ -94,11 +104,23 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
             sold,
             leftover: Number(n.leftover_grams),
             state: itemState(needed, check ? { status: check.status, needed: check.needed == null ? null : Number(check.needed) } : undefined),
+            status: check?.status ?? null,
+            buyText: check?.buy_text ?? null,
+            food: {
+              aisle: food?.aisle ?? "other",
+              measure: food?.measure ?? "g",
+              portions,
+              grams: food?.package_grams == null ? null : Number(food.package_grams),
+              label: food?.package_label ?? null,
+              packName: food?.pack_name ?? null,
+              packCount: count,
+              packItem: food?.pack_item ?? null,
+            },
           };
         })
         .sort((a, b) => a.name.localeCompare(b.name)),
     );
-  }, [from, through, today, key]);
+  }, [from, through, today, key, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     load();
@@ -108,17 +130,26 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
     return () => document.removeEventListener("visibilitychange", onShow);
   }, [load]);
 
-  async function mark(item: Item, status: "have" | "bought" | null) {
-    setBusy(true);
+  /** Save this trip's tick and changed amount for one item; nothing left to remember = no row. */
+  async function saveCheck(item: Item, status: Item["status"], buy: string | null) {
     const table = createClient().from("grocery_checks");
-    const { error } = status
+    const { error } = status || buy
       ? await table.upsert(
-          { household_id: householdId, list_start: key, food_id: item.foodId, status, needed: item.needed },
+          { household_id: householdId, list_start: key, food_id: item.foodId, status, buy_text: buy, needed: item.needed },
           { onConflict: "household_id,list_start,food_id" },
         )
       : await table.delete().eq("list_start", key).eq("food_id", item.foodId);
+    return error;
+  }
+
+  async function mark(item: Item, status: Item["status"]) {
+    setBusy(true);
+    const error = await saveCheck(item, status, item.buyText);
     if (error) setError(error.message);
-    else await load();
+    else {
+      setEditing(null);
+      await load();
+    }
     setBusy(false);
   }
 
@@ -169,28 +200,41 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
       />
       <div className="min-w-0 flex-1">
         <p className={i.state === "bought" ? "text-stone-400 line-through" : "font-medium"}>{i.name}</p>
-        <p className="text-sm">{text.buy}</p>
-        {text.detail && <p className="text-xs text-stone-500">{text.detail}</p>}
-        <p className="text-xs text-stone-500">
-          {text.missing && <>{text.missing} </>}
-          <Link className="underline" href={`/cookbook/foods/${i.foodId}`}>{text.missing ? "Set it" : "Edit"}</Link>
+        <p className="text-sm">
+          {i.buyText ?? text.buy}
+          {i.buyText && <span className="text-xs text-stone-500"> (changed)</span>}
         </p>
-        {i.state === "more" && <p className="text-xs text-amber-800">The plan needs more than when you ticked this. Check again.</p>}
+        {text.detail && !i.buyText && <p className="text-xs text-stone-500">{text.detail}</p>}
+        {i.buyText && <p className="text-xs text-stone-500">Plan needs {formatQuantity(i.needed, i.measure, unitSystem)}</p>}
+        {text.missing && !i.buyText && <p className="text-xs text-stone-500">{text.missing} Tap Edit.</p>}
+        {i.state === "more" && <p className="text-xs text-amber-800">The plan needs more than when you ticked or changed this. Check again.</p>}
+        <div className="mt-1 flex gap-4 text-sm">
+          <button type="button" className="text-brand underline" disabled={busy} onClick={() => setEditing(editing === i.foodId ? null : i.foodId)}>
+            {editing === i.foodId ? "Close" : "Edit"}
+          </button>
+          <button type="button" className="text-red-700 underline" disabled={busy} onClick={() => mark(i, "have")}>Remove</button>
+        </div>
+        {editing === i.foodId && (
+          <ItemEditor
+            foodId={i.foodId} food={i.food} computed={text.buy} current={i.buyText}
+            packages={i.sold.packages}
+            onSave={async (buy) => {
+              const failed = await saveCheck(i, i.status, buy);
+              if (failed) return failed.message;
+              setEditing(null);
+              await load();
+              return null;
+            }}
+          />
+        )}
       </div>
-      {i.state !== "bought" && (
-        <button type="button" className="shrink-0 rounded-lg border border-stone-300 px-2 py-1 text-xs" disabled={busy}
-          onClick={() => mark(i, "have")}>
-          Have it
-        </button>
-      )}
     </li>
     );
   };
 
   return (
-    <section className="space-y-4 pb-8">
-      <Link href="/home" className="text-sm text-brand">‹ Home</Link>
-      <h1 className="text-2xl font-bold">Grocery</h1>
+    <section className="space-y-4">
+      <h2 className="text-xl font-bold">Grocery list</h2>
 
       {from && through && (
         <div className={`${ui.card} flex flex-wrap items-center gap-3 text-sm`}>
@@ -234,7 +278,7 @@ export default function GroceryList({ householdId, unitSystem }: { householdId: 
           {have.length > 0 && (
             <div className={`${ui.card} text-sm`}>
               <button type="button" className="font-semibold" onClick={() => setShowHave(!showHave)}>
-                Already have ({have.length}) {showHave ? "▲" : "▼"}
+                Removed ({have.length}) {showHave ? "▲" : "▼"}
               </button>
               {showHave && (
                 <ul className="divide-y divide-stone-100">

@@ -1,14 +1,6 @@
-import { createClient, getCurrentMember } from "@/lib/supabase/server";
-import GroceryList from "./GroceryList";
+import { redirect } from "next/navigation";
 
-export default async function GroceryPage() {
-  const supabase = await createClient();
-  const { member } = await getCurrentMember();
-  const { data: household } = await supabase.from("households").select("unit_system").maybeSingle();
-  return (
-    <GroceryList
-      householdId={member?.household_id ?? ""}
-      unitSystem={household?.unit_system === "metric" ? "metric" : "us"}
-    />
-  );
+// The list lives on Home now; old links and bookmarks land there.
+export default function GroceryPage() {
+  redirect("/home");
 }

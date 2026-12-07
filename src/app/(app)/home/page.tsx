@@ -20,6 +20,7 @@ export default async function HomePage() {
       weekStartDay={Number(household.data?.week_start_day ?? 0)}
       meId={member?.id ?? ""}
       unitSystem={data.unitSystem}
+      householdId={member?.household_id ?? ""}
     />
   );
 }

@@ -23,10 +23,10 @@ export function defaultFrom(today: string, lastTrip: Trip | null): string {
 export type ItemState = "buy" | "bought" | "have" | "more";
 
 /** "more" = it was ticked, but the plan now needs more than it did then. */
-export function itemState(needed: number, check: { status: "have" | "bought"; needed: number | null } | undefined): ItemState {
+export function itemState(needed: number, check: { status: "have" | "bought" | null; needed: number | null } | undefined): ItemState {
   if (!check) return "buy";
   if (check.needed != null && needed > check.needed + 0.5) return "more";
-  return check.status;
+  return check.status ?? "buy";
 }
 
 export interface SoldAs {

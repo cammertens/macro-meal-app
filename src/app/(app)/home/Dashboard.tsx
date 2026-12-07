@@ -5,13 +5,13 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import MealChecks from "@/components/MealChecks";
 import MealDetail from "./MealDetail";
+import GroceryList from "../grocery/GroceryList";
 import type { UnitSystem } from "@/lib/units";
 import { ui } from "@/lib/forms";
 import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay, weekStartOf } from "@/lib/plan";
 import { formatAmount } from "@/lib/recipes";
 import { macroText } from "@/lib/meals";
-import { defaultFrom, itemState, listKey, type Trip } from "@/lib/grocery";
 import { dayConfirmed, groupEntries, sourceKey, stateOf, stateUpdate, totalOf, type MealState, type Tracked } from "@/lib/tracking";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
 
@@ -28,7 +28,7 @@ const COLUMNS =
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export default function Dashboard({ meals, sources, members, slots, weekStartDay, meId, unitSystem }: {
+export default function Dashboard({ meals, sources, members, slots, weekStartDay, meId, unitSystem, householdId }: {
   meals: SavedMeal[];
   sources: MealSource[];
   members: MealMember[];
@@ -36,12 +36,13 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   weekStartDay: number;
   meId: string;
   unitSystem: UnitSystem;
+  householdId: string;
 }) {
   const [today, setToday] = useState<string | null>(null);
   const [personId, setPersonId] = useState(meId);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [burned, setBurned] = useState<number | null>(null);
-  const [grocery, setGrocery] = useState<{ left: number; total: number } | null>(null);
+  const [planVersion, setPlanVersion] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,34 +53,16 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   const load = useCallback(async () => {
     if (!today || !start) return;
     const supabase = createClient();
-    const trip = await supabase.from("grocery_trips").select("id, start_date, end_date").order("completed_at", { ascending: false }).limit(1).maybeSingle();
-    if (trip.error) return setError(trip.error.message);
-    const from = defaultFrom(today, trip.data as Trip | null);
-    const through = addDays(from, 6);
     const weekEnd = addDays(start, 6);
     // Leftover nights can run into next week.
     const ahead = addDays(today, 6) > weekEnd ? addDays(today, 6) : weekEnd;
-    // Daily items must be on the plan before anything is added up. Two calls:
-    // after several trips the shopping dates can be far past this week.
-    for (const range of [{ p_start: today, p_end: ahead }, { p_start: from, p_end: through }]) {
-      const fill = await supabase.rpc("fill_daily_items", range);
-      if (fill.error) return setError(fill.error.message);
-    }
-    const [week, needs, checks] = await Promise.all([
-      supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", start).lte("plan_date", ahead).order("created_at"),
-      supabase.rpc("grocery_needs", { p_start_date: from, p_end_date: through }),
-      supabase.from("grocery_checks").select("food_id, status, needed").eq("list_start", listKey(trip.data as Trip | null)),
-    ]);
-    const failed = week.error ?? needs.error ?? checks.error;
-    if (failed) return setError(failed.message);
+    // Daily items must be on the plan before anything is added up.
+    const fill = await supabase.rpc("fill_daily_items", { p_start: today, p_end: ahead });
+    if (fill.error) return setError(fill.error.message);
+    const week = await supabase.from("meal_plan_entries").select(COLUMNS).gte("plan_date", start).lte("plan_date", ahead).order("created_at");
+    if (week.error) return setError(week.error.message);
     setError(null);
     setEntries((week.data ?? []) as Entry[]);
-    const checkBy = new Map<string, Row>(((checks.data ?? []) as Row[]).map((c) => [c.food_id, c]));
-    const states = ((needs.data ?? []) as Row[]).map((n) => {
-      const c = checkBy.get(n.food_id);
-      return itemState(Number(n.needed_grams), c ? { status: c.status, needed: c.needed == null ? null : Number(c.needed) } : undefined);
-    });
-    setGrocery({ left: states.filter((s) => s === "buy" || s === "more").length, total: states.length });
   }, [today, start]);
 
   useEffect(() => {
@@ -136,7 +119,10 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
     const { error } = await createClient().from("meal_plan_entries")
       .update(stateUpdate(to, new Date().toISOString())).in("id", group.map((e) => e.id));
     if (error) setError(error.message);
-    else await load();
+    else {
+      await load();
+      setPlanVersion((v) => v + 1); // skipped meals leave the grocery list
+    }
     setBusy(false);
   }
 
@@ -239,13 +225,6 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
             </p>
           </div>
 
-          <Link href="/grocery" className={`${ui.card} block`}>
-            <h2 className="flex items-baseline justify-between font-semibold">Grocery<span className="text-sm font-normal text-brand underline">Open list</span></h2>
-            <p className="text-sm text-stone-600">
-              {!grocery || grocery.total === 0 ? "Nothing to shop for yet." : grocery.left === 0 ? "All ticked off." : `${grocery.left} item${grocery.left === 1 ? "" : "s"} still needed for the next 7 days.`}
-            </p>
-          </Link>
-
           <div className={`${ui.card} space-y-1`}>
             <div className="flex items-baseline justify-between">
               <h2 className="font-semibold">This week</h2>
@@ -288,6 +267,8 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
               </p>
             )}
           </div>
+
+          <GroceryList householdId={householdId} unitSystem={unitSystem} refreshKey={planVersion} />
         </>
       )}
     </section>
