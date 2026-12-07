@@ -25,6 +25,7 @@ const REWRITES: [RegExp, string][] = [
   [/\bpork chops?\b/, "pork loin chop"],
   [/\bthai chil(i|li|e)(es|s)?\b/, "peppers hot chili"],
   [/\bmayo\b/, "mayonnaise"],
+  [/\bbell peppers?\b/, "peppers sweet"],
 ];
 
 const singular = (w: string) =>
@@ -35,14 +36,25 @@ const singular = (w: string) =>
 
 const allWords = (s: string) => s.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean).map(singular);
 
+/** Alone, these don't say which one: ask rather than pick. */
+const TOO_VAGUE = new Set(["pasta", "cheese", "oil", "sauce", "vinegar", "meat", "fish", "bean"]);
+
 /** The words that say WHICH food: "boneless, skinless chicken thighs" -> chicken, thigh. */
 export function coreWords(name: string): string[] {
   let s = name.toLowerCase().replace(/\([^)]*\)/g, " ");
   for (const [re, to] of REWRITES) s = s.replace(re, to);
   // First comma part that still names something after dropping descriptors.
-  for (const part of s.split(/,| or /)) {
-    const w = allWords(part).filter((x) => x.length > 1 && !DESCRIPTORS.has(x));
-    if (w.length) return [...new Set(w)].slice(0, 5);
+  const naming = (part: string) =>
+    allWords(part).filter((x) => x.length > 1 && !DESCRIPTORS.has(x) && x !== "such" && x !== "like" && x !== "preferably");
+  for (const choice of s.split(/ or /)) {
+    const parts = choice.split(",");
+    for (let i = 0; i < parts.length; i++) {
+      let w = naming(parts[i]);
+      if (!w.length) continue;
+      // "cheese, shredded mozzarella": the kind comes after the comma.
+      if (w.length === 1 && TOO_VAGUE.has(w[0])) w = [...w, ...naming(parts[i + 1] ?? "")];
+      return [...new Set(w)].slice(0, 5);
+    }
   }
   return [];
 }
@@ -58,7 +70,7 @@ const OTHER_FORM = [
   "restaurant", "glutinous",
   // A different food that shares a word: rice / rice vinegar, chicken /
   // chicken broth, butter / peanut butter.
-  "vinegar", "broth", "stock", "bouillon", "wine", "extract", "seasoning", "cream", "peanut", "almond", "coconut",
+  "vinegar", "cider", "butter", "ring", "chocolate", "broth", "stock", "bouillon", "wine", "extract", "seasoning", "cream", "peanut", "almond", "coconut",
 ].map(singular);
 
 /** Plain water (cooking, boiling, pasta water) is never a food to match. */
@@ -76,7 +88,7 @@ export interface Candidate {
 /** Higher is better; null means "don't auto-pick this one". */
 export function scoreCandidate(ingredient: string, c: Candidate): number | null {
   const want = coreWords(ingredient);
-  if (!want.length) return null;
+  if (!want.length || (want.length === 1 && TOO_VAGUE.has(want[0]))) return null;
   // What a product is packed or served in isn't what it is ("mozzarella
   // packed in water", "tuna in olive oil"), unless the recipe asks for it.
   const packed = /\b(packed in|in|with)\b/i;
@@ -90,6 +102,7 @@ export function scoreCandidate(ingredient: string, c: Candidate): number | null 
   // USDA files mayonnaise under "Salad dressing".
   if (said.has("mayonnaise")) ["salad", "dressing"].forEach((w) => said.add(w));
   if (OTHER_FORM.some((w) => haveSet.has(w) && !said.has(w))) return null;
+  if (said.has("potato") && !said.has("sweet") && haveSet.has("sweet")) return null;
   // USDA names lead with the food ("Rice, white, ..."); a match only further
   // in ("Crackers, ..., rice") is usually something else.
   const head = allWords(product.split(",")[0]);

@@ -666,3 +666,15 @@ test("auto-match: water is skipped, and a shared word is not the same food", () 
   assert.equal(pick("butter", ["Peanut butter"]), null);
   assert.equal(pick("rice vinegar", ["Rice Vinegar"]), "Rice Vinegar");
 });
+
+test("auto-match: vague or look-alike names are left for the person", () => {
+  const pick = (q: string, names: string[]) => rankCandidates(q, names.map((name) => ({ name })))[0]?.name ?? null;
+  assert.equal(pick("cheese, shredded mozzarella", ["Cheese, cheddar", "Cheese, mozzarella, whole milk"]), "Cheese, mozzarella, whole milk");
+  assert.equal(pick("pasta, such as penne", ["Pasta, angel hair, dry"]), null);
+  assert.equal(pick("pasta", ["Pasta, angel hair, dry"]), null);
+  assert.equal(pick("tortellini pasta", ["Pasta, angel hair, dry"]), null);
+  assert.equal(pick("apple", ["Apple butter", "Apple cider", "Apple cider vinegar", "Apples, raw, with skin"]), "Apples, raw, with skin");
+  assert.equal(pick("potato", ["Sweet potato, raw"]), null);
+  assert.equal(pick("onion", ["Onion rings"]), null);
+  assert.deepEqual(coreWords("vegetable oil, for frying"), ["vegetable", "oil"]);
+});
