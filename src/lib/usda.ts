@@ -1,0 +1,220 @@
+// Turns USDA FoodData Central API responses into what our `foods` and
+// `food_portions` tables store (grams, per-100 g macros). Pure functions so
+// they can be unit-tested without the network.
+//
+// Data is public domain (CC0); USDA asks apps to credit "USDA FoodData Central".
+// Nutrient ids: 1008 Energy (kcal), 2047/2048 Atwater energy (some Foundation
+// foods have only these), 1003 protein, 1004 fat, 1005 carbs (by difference),
+// 1079 fiber.
+
+export const USDA_CREDIT = "Nutrition data: USDA FoodData Central";
+
+const N = { kcal: 1008, kcalAtwaterGeneral: 2047, kcalAtwaterSpecific: 2048, protein: 1003, fat: 1004, carbs: 1005, fiber: 1079 } as const;
+
+export interface Per100 {
+  kcal: number;
+  protein: number;
+  fat: number;
+  carbs: number;
+  fiber: number | null;
+}
+
+export interface UsdaPortion {
+  label: string;
+  grams: number;
+  /** The label serving of a branded food; becomes the default serving. */
+  isServing?: boolean;
+}
+
+export interface ParsedUsdaFood {
+  fdcId: number;
+  name: string;
+  brand: string | null;
+  dataType: string;
+  per100: Per100 | null;
+  portions: UsdaPortion[];
+  /** Problems that stop a clean import, in plain English. */
+  issues: string[];
+  /** Small notes worth showing (e.g. calories computed from macros). */
+  notes: string[];
+}
+
+export interface UsdaSearchHit {
+  fdcId: number;
+  name: string;
+  brand: string | null;
+  dataType: string;
+  kcal: number | null;
+  protein: number | null;
+  fat: number | null;
+  carbs: number | null;
+  servingText: string | null;
+}
+
+// ---------- helpers ----------
+
+type Json = Record<string, unknown>;
+const isObj = (v: unknown): v is Json => typeof v === "object" && v !== null;
+const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const strOrNull = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+/** Branded descriptions come in ALL CAPS; make them readable. */
+export function tidyName(raw: string): string {
+  const s = raw.trim().replace(/\s+/g, " ");
+  const letters = s.replace(/[^A-Za-z]/g, "");
+  if (letters.length > 3 && letters === letters.toUpperCase()) {
+    return s.toLowerCase().replace(/(^|[\s,(/-])([a-z])/g, (_, p: string, c: string) => p + c.toUpperCase());
+  }
+  return s;
+}
+
+const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1).trimEnd() + "…" : s);
+
+/**
+ * Nutrient amounts keyed by nutrient id. Handles both response shapes:
+ * details  -> { nutrient: { id, unitName }, amount }
+ * search   -> { nutrientId, unitName, value }
+ * Energy is only taken when its unit is kcal (USDA also lists kJ).
+ */
+export function nutrientMap(foodNutrients: unknown): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!Array.isArray(foodNutrients)) return out;
+  for (const fn of foodNutrients) {
+    if (!isObj(fn)) continue;
+    const nested = isObj(fn.nutrient) ? fn.nutrient : null;
+    const id = numOrNull(nested ? nested.id : fn.nutrientId);
+    const amount = numOrNull(fn.amount ?? fn.value);
+    const unit = strOrNull(nested ? nested.unitName : fn.unitName)?.toLowerCase() ?? "";
+    if (id === null || amount === null) continue;
+    if ((id === N.kcal || id === N.kcalAtwaterGeneral || id === N.kcalAtwaterSpecific) && unit && unit !== "kcal") continue;
+    if (!out.has(id)) out.set(id, amount);
+  }
+  return out;
+}
+
+function per100From(map: Map<number, number>, notes: string[]): Per100 | null {
+  const protein = map.get(N.protein);
+  const fat = map.get(N.fat);
+  const carbs = map.get(N.carbs);
+  if (protein === undefined && fat === undefined && carbs === undefined) return null;
+  const p = protein ?? 0;
+  const f = fat ?? 0;
+  const c = carbs ?? 0;
+  let kcal = map.get(N.kcal) ?? map.get(N.kcalAtwaterGeneral) ?? map.get(N.kcalAtwaterSpecific);
+  if (kcal === undefined) {
+    kcal = p * 4 + c * 4 + f * 9;
+    notes.push("USDA lists no calorie value for this food, so calories were worked out from the macros.");
+  }
+  const missing = [protein === undefined && "protein", fat === undefined && "fat", carbs === undefined && "carbs"].filter(Boolean);
+  if (missing.length) notes.push(`USDA has no value for ${missing.join(", ")}; it's set to 0. Check the label if it matters.`);
+  return {
+    kcal: Math.round(kcal * 10) / 10,
+    protein: Math.round(p * 100) / 100,
+    fat: Math.round(f * 100) / 100,
+    carbs: Math.round(c * 100) / 100,
+    fiber: map.has(N.fiber) ? Math.round(map.get(N.fiber)! * 100) / 100 : null,
+  };
+}
+
+/** Same limits as the database check constraints on `foods`. */
+export function per100Problems(p: Per100): string[] {
+  const out: string[] = [];
+  if (p.kcal < 0 || p.kcal > 900) out.push("Calories per 100 g must be 0–900.");
+  for (const [k, v] of [["Protein", p.protein], ["Fat", p.fat], ["Carbs", p.carbs]] as const) {
+    if (v < 0 || v > 100) out.push(`${k} per 100 g must be 0–100 g.`);
+  }
+  if (p.fiber !== null && (p.fiber < 0 || p.fiber > 100)) out.push("Fiber per 100 g must be 0–100 g.");
+  if (p.protein + p.fat + p.carbs > 101) out.push("Protein + fat + carbs add up to more than 100 g per 100 g.");
+  return out;
+}
+
+function portionLabel(p: Json): string | null {
+  const amount = numOrNull(p.amount);
+  const unitObj = isObj(p.measureUnit) ? p.measureUnit : null;
+  let unit = strOrNull(unitObj?.name) ?? "";
+  if (unit.toLowerCase() === "undetermined") unit = "";
+  const modifier = strOrNull(p.modifier) ?? "";
+  const desc = strOrNull(p.portionDescription);
+  // Foundation foods often put the whole description in portionDescription.
+  if (desc && desc.toLowerCase() !== "quantity not specified") return desc;
+  const parts = [amount !== null ? String(amount) : "1", unit, modifier].filter(Boolean).join(" ");
+  return parts.trim() || null;
+}
+
+// ---------- public parsers ----------
+
+/** GET /v1/food/{fdcId} -> what we'd save. */
+export function parseUsdaFood(json: unknown): ParsedUsdaFood {
+  const issues: string[] = [];
+  const notes: string[] = [];
+  const j = isObj(json) ? json : {};
+  const fdcId = numOrNull(j.fdcId) ?? 0;
+  const dataType = strOrNull(j.dataType) ?? "Unknown";
+  const name = cut(tidyName(strOrNull(j.description) ?? "Unnamed food"), 120);
+  const brandRaw = strOrNull(j.brandName) ?? strOrNull(j.brandOwner);
+  const brand = brandRaw ? cut(tidyName(brandRaw), 80) : null;
+
+  const per100 = per100From(nutrientMap(j.foodNutrients), notes);
+  if (!per100) issues.push("USDA has no protein, fat or carb values for this food.");
+
+  const servingUnit = strOrNull(j.servingSizeUnit)?.toLowerCase() ?? null;
+  const isBranded = dataType === "Branded";
+  // Branded nutrients are per 100 g, or per 100 ml for drinks. We store per
+  // 100 g and never guess a density, so ml-based items need manual entry.
+  if (isBranded && servingUnit && servingUnit !== "g" && servingUnit !== "grm") {
+    issues.push(
+      `USDA lists this per 100 ${servingUnit}, not per 100 g. Add it by hand from the label instead (per serving).`,
+    );
+  }
+  if (per100) issues.push(...per100Problems(per100));
+
+  const portions: UsdaPortion[] = [];
+  const seen = new Set<string>();
+  const add = (label: string | null, grams: number | null, isServing = false) => {
+    if (!label || grams === null || grams <= 0) return;
+    const l = cut(label, 40);
+    if (seen.has(l.toLowerCase())) return;
+    seen.add(l.toLowerCase());
+    portions.push({ label: l, grams: Math.round(grams * 100) / 100, ...(isServing ? { isServing } : {}) });
+  };
+
+  if (isBranded) {
+    const size = numOrNull(j.servingSize);
+    if (size !== null && (servingUnit === "g" || servingUnit === "grm")) {
+      add(strOrNull(j.householdServingFullText) ?? "1 serving", size, true);
+    }
+  }
+  if (Array.isArray(j.foodPortions)) {
+    for (const p of j.foodPortions) if (isObj(p)) add(portionLabel(p), numOrNull(p.gramWeight));
+  }
+
+  return { fdcId, name, brand, dataType, per100, portions, issues, notes };
+}
+
+/** GET /v1/foods/search -> short list for picking. */
+export function parseUsdaSearch(json: unknown): UsdaSearchHit[] {
+  const j = isObj(json) ? json : {};
+  if (!Array.isArray(j.foods)) return [];
+  const hits: UsdaSearchHit[] = [];
+  for (const f of j.foods) {
+    if (!isObj(f)) continue;
+    const fdcId = numOrNull(f.fdcId);
+    if (fdcId === null) continue;
+    const m = nutrientMap(f.foodNutrients);
+    const brandRaw = strOrNull(f.brandName) ?? strOrNull(f.brandOwner);
+    const size = numOrNull(f.servingSize);
+    const unit = strOrNull(f.servingSizeUnit);
+    hits.push({
+      fdcId,
+      name: tidyName(strOrNull(f.description) ?? "Unnamed food"),
+      brand: brandRaw ? tidyName(brandRaw) : null,
+      dataType: strOrNull(f.dataType) ?? "Unknown",
+      kcal: m.get(N.kcal) ?? m.get(N.kcalAtwaterGeneral) ?? m.get(N.kcalAtwaterSpecific) ?? null,
+      protein: m.get(N.protein) ?? null,
+      fat: m.get(N.fat) ?? null,
+      carbs: m.get(N.carbs) ?? null,
+      servingText: strOrNull(f.householdServingFullText) ?? (size !== null && unit ? `${size} ${unit}` : null),
+    });
+  }
+  return hits;
+}

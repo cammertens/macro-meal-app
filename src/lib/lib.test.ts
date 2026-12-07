@@ -10,6 +10,8 @@ import {
   ftInToCm, cmToFtIn, lbToKg, kgToLb,
 } from "./units.ts";
 import { localDateString } from "./dates.ts";
+import { parseUsdaFood, parseUsdaSearch, tidyName, nutrientMap } from "./usda.ts";
+import { servingToPer100, macrosFor, UNKNOWN_ITEM_GRAMS } from "./foods.ts";
 import { solvePortions, checkDay } from "./solver.ts";
 
 const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
@@ -185,4 +187,87 @@ test("presets: maintain, gain, loss, caps and floors", () => {
   // body fat known while losing -> 2.3 g/kg of lean mass
   const lean = presetTargets("lose_standard", { ...base, bodyFatPct: 25 });
   assert.equal(lean.proteinG, Math.round(2.3 * 60));
+});
+
+// ---------- USDA parsing (fixtures shaped like the FDC API; values illustrative) ----------
+const nd = (id: number, amount: number, unitName = "g") => ({ nutrient: { id, unitName }, amount });
+
+test("USDA detail: SR Legacy food with portions", () => {
+  const f = parseUsdaFood({
+    fdcId: 171477, dataType: "SR Legacy", description: "Chicken, broilers or fryers, breast, meat only, raw",
+    foodNutrients: [nd(1008, 120, "kcal"), nd(1062, 502, "kJ"), nd(1003, 22.5), nd(1004, 2.62), nd(1005, 0)],
+    foodPortions: [
+      { amount: 1, modifier: "breast, bone and skin removed", gramWeight: 118, measureUnit: { name: "undetermined" } },
+      { amount: 1, modifier: "breast, bone and skin removed", gramWeight: 118, measureUnit: { name: "undetermined" } },
+    ],
+  });
+  assert.deepEqual(f.issues, []);
+  assert.equal(f.per100!.kcal, 120);          // kJ entry ignored
+  assert.equal(f.per100!.fiber, null);
+  assert.deepEqual(f.portions, [{ label: "1 breast, bone and skin removed", grams: 118 }]); // deduped
+});
+
+test("USDA detail: Foundation food with only Atwater energy", () => {
+  const f = parseUsdaFood({
+    fdcId: 1, dataType: "Foundation", description: "Oats",
+    foodNutrients: [nd(2047, 382, "kcal"), nd(1003, 13), nd(1004, 6.5), nd(1005, 68), nd(1079, 10)],
+    foodPortions: [{ amount: 1, measureUnit: { name: "cup" }, gramWeight: 81, portionDescription: "Quantity not specified" }],
+  });
+  assert.equal(f.per100!.kcal, 382);
+  assert.equal(f.per100!.fiber, 10);
+  assert.deepEqual(f.portions, [{ label: "1 cup", grams: 81 }]);
+});
+
+test("USDA detail: no energy at all -> computed from macros, noted", () => {
+  const f = parseUsdaFood({ fdcId: 2, dataType: "Foundation", description: "X", foodNutrients: [nd(1003, 10), nd(1004, 10), nd(1005, 10)] });
+  assert.equal(f.per100!.kcal, 170);
+  assert.ok(f.notes.some((n) => n.includes("worked out")));
+});
+
+test("USDA detail: branded in grams gets a default serving; branded in ml is refused", () => {
+  const g = parseUsdaFood({
+    fdcId: 3, dataType: "Branded", description: "FLAMIN' HOT CRUNCHY CHEESE FLAVORED SNACKS", brandOwner: "FRITO-LAY",
+    servingSize: 28, servingSizeUnit: "g", householdServingFullText: "1 oz",
+    foodNutrients: [nd(1008, 571, "kcal"), nd(1003, 7.14), nd(1004, 35.7), nd(1005, 53.6)],
+  });
+  assert.equal(g.name, "Flamin' Hot Crunchy Cheese Flavored Snacks");
+  assert.equal(g.brand, "Frito-Lay");
+  assert.deepEqual(g.portions, [{ label: "1 oz", grams: 28, isServing: true }]);
+  assert.deepEqual(g.issues, []);
+
+  const ml = parseUsdaFood({
+    fdcId: 4, dataType: "Branded", description: "COLA", servingSize: 355, servingSizeUnit: "ml",
+    foodNutrients: [nd(1008, 42, "kcal"), nd(1003, 0), nd(1004, 0), nd(1005, 10.6)],
+  });
+  assert.ok(ml.issues.some((i) => i.includes("per 100 ml")));
+  assert.deepEqual(ml.portions, []);
+});
+
+test("USDA detail: values outside database limits are reported", () => {
+  const f = parseUsdaFood({ fdcId: 5, dataType: "Foundation", description: "Bad", foodNutrients: [nd(1008, 950, "kcal"), nd(1003, 60), nd(1004, 30), nd(1005, 30)] });
+  assert.ok(f.issues.length >= 2);
+});
+
+test("USDA search results", () => {
+  const hits = parseUsdaSearch({ foods: [
+    { fdcId: 9, description: "RICE", dataType: "Branded", brandName: "ACME", servingSize: 45, servingSizeUnit: "g",
+      foodNutrients: [{ nutrientId: 1008, unitName: "KCAL", value: 356 }, { nutrientId: 1003, unitName: "G", value: 6.7 }] },
+    { description: "no id" },
+  ] });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].kcal, 356);
+  assert.equal(hits[0].servingText, "45 g");
+  assert.equal(hits[0].fat, null);
+  assert.equal(tidyName("Chicken, raw"), "Chicken, raw");
+  assert.equal(nutrientMap(undefined).size, 0);
+});
+
+test("label serving -> per 100 g, and back", () => {
+  const p = servingToPer100({ grams: 28, kcal: 160, protein: 2, fat: 10, carbs: 15 });
+  assert.equal(p.kcal, 571.4);
+  assert.deepEqual(macrosFor(p, 28), { kcal: 160, protein: 2, fat: 10, carbs: 15 });
+  // restaurant item of unknown weight stays inside the per-100 g limits
+  const big = servingToPer100({ grams: UNKNOWN_ITEM_GRAMS, kcal: 1800, protein: 90, fat: 80, carbs: 180 });
+  assert.ok(big.kcal <= 900 && big.protein + big.fat + big.carbs <= 101);
+  assert.equal(macrosFor(big, UNKNOWN_ITEM_GRAMS).kcal, 1800);
 });

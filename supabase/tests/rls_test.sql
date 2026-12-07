@@ -1,6 +1,6 @@
 -- Row-level security and RPC tests. Run on a throwaway local Postgres:
 --   psql -v ON_ERROR_STOP=1 -f local_supabase_stub.sql
---   psql -v ON_ERROR_STOP=1 -f ../migrations/20261207000000_init.sql
+--   psql -v ON_ERROR_STOP=1 -f each file in ../migrations/ in name order
 --   psql -v ON_ERROR_STOP=1 -f rls_test.sql
 -- Every check raises an exception on failure; the last line prints ALL PASSED.
 
@@ -221,6 +221,20 @@ select t_assert((select packages from grocery_needs(date '2027-01-04', date '202
 insert into grocery_checks (household_id, list_start, food_id, status)
 select household_id, date '2027-01-04', id, 'bought' from foods where name = 'Pasta, dry';
 select t_assert((select status from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Pasta, dry') = 'bought', 'check-off shows on list');
+
+-- Restaurant items (grocery_exclude) are counted in plans but never bought.
+update foods set grocery_exclude = true where name = 'Flamin Hot Cheetos';
+select t_assert(not exists (select 1 from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Flamin Hot Cheetos'), 'grocery_exclude food left off the list');
+select t_assert(exists (select 1 from grocery_needs(date '2027-01-04', date '2027-01-07') where name = 'Pasta, dry'), 'other foods still on the list');
+select t_assert((select count(*) from meal_plan_nutrition n join meal_plan_entries e on e.id = n.entry_id
+                  join foods f on f.id = e.food_id where f.name = 'Flamin Hot Cheetos' and n.kcal > 0) > 0, 'excluded food still counts toward macros');
+update foods set grocery_exclude = false where name = 'Flamin Hot Cheetos';
+
+-- Recipe tags
+update recipes set tags = array['dinner', 'meal prep'] where title = 'Chicken pasta';
+select t_assert((select count(*) from recipes where tags @> array['dinner']) = 1, 'recipe tags filter');
+select t_expect_error($$update recipes set tags = array['a','b','c','d','e','f','g','h','i','j','k'] where title = 'Chicken pasta'$$, 'more than 10 tags blocked');
+select t_expect_error($$update recipes set tags = array['ok', null] where title = 'Chicken pasta'$$, 'null tag blocked');
 
 -- ---------- Workouts ----------
 select t_expect_error($$update activity_presets set met = 99 where id = 1$$, 'presets not editable by app');
