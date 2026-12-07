@@ -262,10 +262,75 @@ select t_expect_error($$insert into workouts (household_id, member_id, preset_id
 insert into weight_logs (household_id, member_id, weight_kg) select household_id, id, 30 from members where display_name = 'Kid';
 select t_assert((select count(*) from weight_logs) = 1, 'wife can log the kid profile weight');
 
+-- ---------- save_recipe (phase 2b), as the wife (household A) ----------
+select t_assert(save_recipe(null, '  Chicken rice bowl ', 2, '', array[' Dinner', 'dinner', 'Meal Prep', ''],
+  array['Cook rice.', '  ', 'Grill chicken.'], null,
+  jsonb_build_array(
+    jsonb_build_object('food_id', (select id from foods where name = 'Chicken breast, raw'), 'amount_grams', 340.19,
+                       'display_amount', 12, 'display_unit', 'oz'),
+    jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'amount_grams', 150,
+                       'display_amount', 1, 'display_unit', '1 item (weight not listed) long label'))) is not null,
+  'save_recipe creates a recipe');
+select t_assert((select title from recipes where title like 'Chicken rice%') = 'Chicken rice bowl', 'title trimmed');
+select t_assert((select tags from recipes where title = 'Chicken rice bowl') = array['dinner', 'meal prep'], 'tags lowercased, deduped, blanks dropped');
+select t_assert((select steps from recipes where title = 'Chicken rice bowl') = array['Cook rice.', 'Grill chicken.'], 'blank steps dropped, order kept');
+select t_assert((select serving_label from recipes where title = 'Chicken rice bowl') = 'serving', 'blank serving label -> serving');
+select t_assert((select string_agg(ri.position || ':' || ri.amount_grams, ',' order by ri.position)
+                   from recipe_ingredients ri join recipes r on r.id = ri.recipe_id where r.title = 'Chicken rice bowl') = '0:340.19,1:150.00',
+  'ingredients saved in order');
+select t_assert((select length(display_unit) from recipe_ingredients where position = 1 and amount_grams = 150) = 37, 'unit text up to 40 chars');
+
+-- Editing replaces the whole ingredient list in one go.
+select save_recipe((select id from recipes where title = 'Chicken rice bowl'), 'Chicken rice bowl', 3, 'bowl', array['dinner'],
+  array['Cook everything.'], 'https://example.com/r',
+  jsonb_build_array(jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'amount_grams', 300)));
+select t_assert((select count(*) from recipe_ingredients ri join recipes r on r.id = ri.recipe_id where r.title = 'Chicken rice bowl') = 1,
+  'edit replaces ingredient list');
+select t_assert((select base_servings from recipes where title = 'Chicken rice bowl') = 3, 'edit updates servings');
+
+-- Bad input leaves nothing half-saved.
+select t_expect_error($$select save_recipe(null, 'Empty', 1, null, null, null, null, '[]'::jsonb)$$, 'recipe needs an ingredient');
+select t_expect_error($$select save_recipe(null, 'Half', 1, null, null, null, null,
+  jsonb_build_array(jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'amount_grams', 100),
+                    jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'amount_grams', 0)))$$, 'zero grams rejected');
+select t_assert((select count(*) from recipes where title in ('Empty', 'Half')) = 0, 'failed saves leave no recipe behind');
+select t_expect_error($$select save_recipe((select id from recipes where title = 'Chicken rice bowl'), 'Chicken rice bowl', 3, null, null, null, null,
+  jsonb_build_array(jsonb_build_object('food_id', (select v::uuid from t_vars where k = 'eveFood'), 'amount_grams', 100)))$$,
+  'cannot use another household''s food via save_recipe');
+select t_assert((select count(*) from recipe_ingredients ri join recipes r on r.id = ri.recipe_id where r.title = 'Chicken rice bowl') = 1,
+  'failed edit keeps the old ingredients');
+select t_expect_error($$update recipes set tags = array['Dinner'] where title = 'Chicken rice bowl'$$, 'uppercase tag blocked by constraint');
+select t_expect_error($$update recipes set steps = array['ok', ''] where title = 'Chicken rice bowl'$$, 'blank step blocked by constraint');
+
+-- Proteins + cuisine
+select save_recipe((select id from recipes where title = 'Chicken rice bowl'), 'Chicken rice bowl', 3, 'bowl', array['dinner'],
+  array['Cook everything.'], null,
+  jsonb_build_array(jsonb_build_object('food_id', (select id from foods where name = 'Pasta, dry'), 'amount_grams', 300)),
+  array['Chicken', ' chicken', 'eggs'], ' Greek ');
+select t_assert((select proteins from recipes where title = 'Chicken rice bowl') = array['chicken', 'eggs'], 'proteins cleaned');
+select t_assert((select cuisine from recipes where title = 'Chicken rice bowl') = 'greek', 'cuisine cleaned');
+select t_assert((select count(*) from recipes where proteins @> array['chicken'] and cuisine = 'greek') = 1, 'protein + cuisine filter');
+select t_expect_error($$update recipes set cuisine = 'Greek' where title = 'Chicken rice bowl'$$, 'uppercase cuisine blocked');
+
+-- Favorites: your own (or a no-login profile's) only
+insert into recipe_favorites (household_id, member_id, recipe_id)
+select m.household_id, m.id, r.id from members m, recipes r where m.display_name = 'Wife' and r.title = 'Chicken rice bowl';
+insert into recipe_favorites (household_id, member_id, recipe_id)
+select m.household_id, m.id, r.id from members m, recipes r where m.display_name = 'Kid' and r.title = 'Chicken rice bowl';
+select t_expect_error($$insert into recipe_favorites (household_id, member_id, recipe_id)
+  select m.household_id, m.id, r.id from members m, recipes r where m.display_name = 'Cam' and r.title = 'Chicken rice bowl'$$,
+  'wife cannot star for Cam');
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_assert((select count(*) from recipe_favorites) = 2, 'Cam can see household stars');
+delete from recipe_favorites where member_id = (select id from members where display_name = 'Wife');
+select t_assert((select count(*) from recipe_favorites) = 2, 'Cam cannot remove the wife''s star');
+select t_as('00000000-0000-0000-0000-00000000000b');
+
 -- ---------- Eve still sees only her own data ----------
 select t_as('00000000-0000-0000-0000-00000000000e');
 select t_assert((select count(*) from foods) = 1 and (select name from foods) = 'Eve secret food', 'Eve data untouched by Cam');
 select t_assert((select target_kcal from members) is null, 'Eve targets untouched by Cam');
+select t_assert((select count(*) from recipe_favorites) = 0, 'Eve sees no favorites from A');
 select t_assert((select count(*) from meal_plan_entries) = 0 and (select count(*) from target_history) = 0, 'Eve sees none of A''s plan or history');
 select t_assert((select count(*) from grocery_needs(date '2027-01-01', date '2027-01-31')) = 0, 'Eve grocery list empty');
 select t_assert((select count(*) from plan_conflicts(date '2027-01-04', date '2027-01-05', 3)) = 0, 'Eve sees no conflicts in A');

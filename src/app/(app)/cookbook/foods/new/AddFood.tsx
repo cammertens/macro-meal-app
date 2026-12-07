@@ -9,11 +9,12 @@ import { num, ui } from "@/lib/forms";
 import { saveNewFood, type SaveResult } from "../saveFood";
 import { SaveError, usePackage } from "../FoodFields";
 
-export default function AddFood({ householdId }: { householdId: string }) {
+export default function AddFood({ householdId, returnTo = null }: { householdId: string; returnTo?: string | null }) {
   const [mode, setMode] = useState<"usda" | "manual">("usda");
+  const after = (id: string) => (returnTo ? `${returnTo}?addedFood=${id}` : `/cookbook/foods/${id}`);
   return (
     <section className="space-y-4">
-      <Link href="/cookbook?tab=foods" className="text-sm text-brand">‹ Foods</Link>
+      <Link href={returnTo ?? "/cookbook?tab=foods"} className="text-sm text-brand">‹ {returnTo ? "Back to recipe" : "Foods"}</Link>
       <h1 className="text-2xl font-bold">Add a food</h1>
       <div className="grid grid-cols-2 gap-2 rounded-lg bg-stone-200 p-1">
         {(["usda", "manual"] as const).map((m) => (
@@ -26,7 +27,7 @@ export default function AddFood({ householdId }: { householdId: string }) {
           </button>
         ))}
       </div>
-      {mode === "usda" ? <UsdaAdd householdId={householdId} /> : <ManualAdd householdId={householdId} />}
+      {mode === "usda" ? <UsdaAdd householdId={householdId} after={after} /> : <ManualAdd householdId={householdId} after={after} />}
     </section>
   );
 }
@@ -35,7 +36,7 @@ export default function AddFood({ householdId }: { householdId: string }) {
 // USDA search -> review -> save
 // ---------------------------------------------------------------------
 
-function UsdaAdd({ householdId }: { householdId: string }) {
+function UsdaAdd({ householdId, after }: { householdId: string; after: (id: string) => string }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [branded, setBranded] = useState(false);
@@ -84,7 +85,7 @@ function UsdaAdd({ householdId }: { householdId: string }) {
         food={picked}
         householdId={householdId}
         onBack={() => setPicked(null)}
-        onSaved={(id) => router.push(`/cookbook/foods/${id}`)}
+        onSaved={(id) => router.push(after(id))}
       />
     );
   }
@@ -230,7 +231,7 @@ function UsdaReview(props: {
 // or per-100 g values.
 // ---------------------------------------------------------------------
 
-function ManualAdd({ householdId }: { householdId: string }) {
+function ManualAdd({ householdId, after }: { householdId: string; after: (id: string) => string }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [brand, setBrand] = useState("");
@@ -309,7 +310,7 @@ function ManualAdd({ householdId }: { householdId: string }) {
     });
     setBusy(false);
     setResult(r);
-    if (r.ok) router.push(`/cookbook/foods/${r.id}`);
+    if (r.ok) router.push(after(r.id));
   }
 
   const numField = (label: string, value: string, set: (s: string) => void) => (

@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { createClient, getCurrentMember } from "@/lib/supabase/server";
+import type { RecipeListItem } from "@/lib/recipes";
+import RecipeList from "./RecipeList";
 import FoodList, { type FoodListItem } from "./FoodList";
 
 // Cookbook: Recipes (phase 2b) and Foods (the ingredients everything is built from).
@@ -26,12 +28,41 @@ export default async function CookbookPage({ searchParams }: { searchParams: Pro
   );
 }
 
-function Recipes() {
-  return (
-    <div className="rounded-xl bg-white p-4 text-sm text-stone-600 shadow-sm">
-      Recipes are the next build step. Add the foods you cook with first under <Link className="text-brand underline" href="/cookbook?tab=foods">Foods</Link>.
-    </div>
-  );
+async function Recipes() {
+  const supabase = await createClient();
+  const { member } = await getCurrentMember();
+  const [{ data: recipes }, { data: nutrition }, { data: favs }] = await Promise.all([
+    supabase.from("recipes").select("id, title, tags, proteins, cuisine, archived, created_at, serving_label").order("title"),
+    supabase.from("recipe_nutrition").select("recipe_id, serving_kcal, serving_protein_g, serving_fat_g, serving_carbs_g"),
+    member
+      ? supabase.from("recipe_favorites").select("recipe_id").eq("member_id", member.id)
+      : Promise.resolve({ data: [] as { recipe_id: string }[] }),
+  ]);
+  type Nut = { recipe_id: string; serving_kcal: number | string; serving_protein_g: number | string; serving_fat_g: number | string; serving_carbs_g: number | string };
+  const nut = new Map<string, Nut>(((nutrition ?? []) as Nut[]).map((n) => [n.recipe_id, n]));
+  const favSet = new Set<string>(((favs ?? []) as { recipe_id: string }[]).map((f) => f.recipe_id));
+
+  const items: RecipeListItem[] = (recipes ?? []).map((r) => {
+    const n = nut.get(r.id);
+    return {
+      id: r.id,
+      title: r.title,
+      tags: r.tags ?? [],
+      proteins: r.proteins ?? [],
+      cuisine: r.cuisine,
+      archived: r.archived,
+      createdAt: r.created_at,
+      favorite: favSet.has(r.id),
+      servingLabel: r.serving_label,
+      perServing: {
+        kcal: Number(n?.serving_kcal ?? 0),
+        protein: Number(n?.serving_protein_g ?? 0),
+        fat: Number(n?.serving_fat_g ?? 0),
+        carbs: Number(n?.serving_carbs_g ?? 0),
+      },
+    };
+  });
+  return <RecipeList recipes={items} memberId={member?.id ?? null} householdId={member?.household_id ?? null} />;
 }
 
 async function Foods() {

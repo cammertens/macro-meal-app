@@ -141,9 +141,14 @@ function portionLabel(p: Json): string | null {
   const modifier = strOrNull(p.modifier) ?? "";
   const desc = strOrNull(p.portionDescription);
   // Foundation foods often put the whole description in portionDescription.
-  if (desc && desc.toLowerCase() !== "quantity not specified") return desc;
+  if (desc && desc.toLowerCase() !== "quantity not specified") return plainRacc(desc);
   const parts = [amount !== null ? String(amount) : "1", unit, modifier].filter(Boolean).join(" ");
-  return parts.trim() || null;
+  return plainRacc(parts.trim()) || null;
+}
+
+/** USDA's "RACC" (reference amount customarily consumed) reads as "serving". */
+function plainRacc(label: string): string {
+  return label.replace(/\bRACC\b/gi, "serving");
 }
 
 // ---------- aisle from USDA category ----------

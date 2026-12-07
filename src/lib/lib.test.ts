@@ -14,6 +14,8 @@ import { parseUsdaFood, parseUsdaSearch, tidyName, nutrientMap, aisleFromCategor
 import { servingToPer100, macrosFor, UNKNOWN_ITEM_GRAMS } from "./foods.ts";
 import { packageOptions, defaultPackage, packageText } from "./packages.ts";
 import { solvePortions, checkDay } from "./solver.ts";
+import { unitOptions, findUnit, ingredientGrams, amountText, ingredientLine, parseTags, recipeMacros, recipeProblems,
+  suggestProteins, filterRecipes, titleCase, type RecipeListItem } from "./recipes.ts";
 
 const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
 
@@ -219,6 +221,15 @@ test("USDA detail: Foundation food with only Atwater energy", () => {
   assert.deepEqual(f.portions, [{ label: "1 cup", grams: 81 }]);
 });
 
+test("USDA detail: RACC portion reads as serving", () => {
+  const f = parseUsdaFood({
+    fdcId: 3, dataType: "Foundation", description: "Chicken",
+    foodNutrients: [nd(1008, 120, "kcal"), nd(1003, 22), nd(1004, 2), nd(1005, 0)],
+    foodPortions: [{ amount: 1, measureUnit: { name: "RACC" }, gramWeight: 114 }],
+  });
+  assert.deepEqual(f.portions, [{ label: "1 serving", grams: 114 }]);
+});
+
 test("USDA detail: no energy at all -> computed from macros, noted", () => {
   const f = parseUsdaFood({ fdcId: 2, dataType: "Foundation", description: "X", foodNutrients: [nd(1003, 10), nd(1004, 10), nd(1005, 10)] });
   assert.equal(f.per100!.kcal, 170);
@@ -309,4 +320,98 @@ test("aisle guessed from USDA categories", () => {
   const f = parseUsdaFood({ fdcId: 7, dataType: "SR Legacy", description: "Chicken", foodCategory: { description: "Poultry Products" },
     foodNutrients: [nd(1008, 120, "kcal"), nd(1003, 22), nd(1004, 2), nd(1005, 0)] });
   assert.equal(f.aisleGuess, "meat_seafood");
+});
+
+// ---------- recipes ----------
+
+test("recipe units: servings, mass, and volume only through the food's own cup", () => {
+  const noVolume = unitOptions([{ label: "1 medium", grams: 110 }]);
+  assert.deepEqual(noVolume.map((o) => o.key), ["p:1 medium", "oz", "lb", "g"]);
+  const flour = unitOptions([{ label: "1 cup", grams: 125 }]);
+  assert.deepEqual(flour.map((o) => o.key), ["p:1 cup", "oz", "lb", "g", "cup", "tbsp", "tsp"]);
+  near(ingredientGrams(2, findUnit(flour, "cup")!), 250);
+  near(ingredientGrams(1, findUnit(flour, "tbsp")!), 125 / 16, 0.01);
+  near(ingredientGrams(12, findUnit(flour, "oz")!), 340.19);
+  assert.equal(findUnit(flour, "1 bag"), null);
+});
+
+test("recipe amount text", () => {
+  assert.equal(amountText(1.5, "1 medium"), "1.5 medium");
+  assert.equal(amountText(2, "3 crackers"), "2 × 3 crackers");
+  assert.equal(amountText(12, "oz"), "12 oz");
+  assert.equal(amountText(1 / 3, "cup"), "0.33 cup");
+});
+
+test("recipe line scales and follows the unit system", () => {
+  const chicken = { amountGrams: 340.19, displayAmount: 12, displayUnit: "oz" };
+  assert.deepEqual(ingredientLine(chicken, 1, "us"), { main: "12 oz", weight: null });
+  assert.deepEqual(ingredientLine(chicken, 2, "us"), { main: "1.5 lb", weight: null });
+  assert.deepEqual(ingredientLine(chicken, 1, "metric"), { main: "340 g", weight: null });
+  const flour = { amountGrams: 250, displayAmount: 2, displayUnit: "cup" };
+  assert.deepEqual(ingredientLine(flour, 0.5, "metric"), { main: "1 cup", weight: "125 g" });
+});
+
+test("recipe tags parse", () => {
+  assert.deepEqual(parseTags("Dinner, meal prep ,, DINNER"), ["dinner", "meal prep"]);
+  assert.deepEqual(parseTags(""), []);
+});
+
+test("recipe macros match the database view (pasta + chicken test recipe)", () => {
+  // Same numbers as rls_test.sql: 400 g pasta (371 kcal/100) + 600 g chicken (120/100), 4 servings -> 551.
+  const m = recipeMacros(
+    [
+      { grams: 400, per100: { kcal: 371, protein: 13, fat: 1.5, carbs: 75 } },
+      { grams: 600, per100: { kcal: 120, protein: 22.5, fat: 2.62, carbs: 0 } },
+    ],
+    4,
+  );
+  assert.equal(m.perServing.kcal, 551);
+  assert.equal(m.total.kcal, 2204);
+});
+
+test("recipe problems", () => {
+  const ok = { title: "Bowl", baseServings: 2, servingLabel: "", ingredients: [{ foodId: "x", amount: 1 }], steps: [], sourceUrl: "" };
+  assert.deepEqual(recipeProblems(ok), []);
+  assert.ok(recipeProblems({ ...ok, ingredients: [] }).some((p) => p.includes("ingredient")));
+  assert.ok(recipeProblems({ ...ok, ingredients: [{ foodId: "x", amount: null }] }).some((p) => p.includes("amount")));
+  assert.ok(recipeProblems({ ...ok, baseServings: 0 }).some((p) => p.includes("Servings")));
+  assert.ok(recipeProblems({ ...ok, sourceUrl: "example.com" }).some((p) => p.includes("http")));
+});
+
+test("protein suggestions skip broths and sauces", () => {
+  assert.deepEqual(
+    suggestProteins(["Chicken breast, raw", "Chicken broth", "Fish sauce", "Large eggs", "Black beans, canned", "Rice"]),
+    ["chicken", "eggs", "beans"],
+  );
+  assert.deepEqual(suggestProteins(["Beef, ground, 85% lean", "Shrimp, raw"]), ["beef", "shrimp"]);
+  assert.deepEqual(
+    suggestProteins(["Fish, salmon, Atlantic, farmed, raw", "Tilapia fillet", "Crab, blue, cooked", "Scallops", "Fish, halibut, raw"]),
+    ["salmon", "tilapia", "fish", "crab-lobster", "shellfish"],
+  );
+  assert.deepEqual(suggestProteins(["Pasta, dry"]), []);
+});
+
+test("cuisine title case", () => {
+  assert.equal(titleCase("middle eastern"), "Middle Eastern");
+  assert.equal(titleCase("bbq"), "BBQ");
+});
+
+test("recipe list filter + sort", () => {
+  const m = (kcal: number, protein: number) => ({ kcal, protein, fat: 0, carbs: 0 });
+  const base = { tags: [] as string[], archived: false, servingLabel: "serving" };
+  const items: RecipeListItem[] = [
+    { ...base, id: "a", title: "Tacos", proteins: ["beef"], cuisine: "mexican", createdAt: "2026-12-01", favorite: false, perServing: m(600, 40) },
+    { ...base, id: "b", title: "Chicken bowl", proteins: ["chicken"], cuisine: "greek", createdAt: "2026-12-03", favorite: true, perServing: m(500, 50), tags: ["dinner"] },
+    { ...base, id: "c", title: "Omelet", proteins: ["eggs"], cuisine: null, createdAt: "2026-12-02", favorite: false, perServing: m(300, 20) },
+    { ...base, id: "d", title: "Old chili", proteins: ["beef"], cuisine: "american", createdAt: "2026-11-01", favorite: false, perServing: m(700, 45), archived: true },
+  ];
+  const f = { q: "", proteins: [] as string[], cuisine: null, tag: null, favoritesOnly: false, showHidden: false, sort: "favorites" as const };
+  assert.deepEqual(filterRecipes(items, f).map((r) => r.id), ["b", "c", "a"]);
+  assert.deepEqual(filterRecipes(items, { ...f, sort: "protein" }).map((r) => r.id), ["b", "a", "c"]);
+  assert.deepEqual(filterRecipes(items, { ...f, sort: "kcal" }).map((r) => r.id), ["c", "b", "a"]);
+  assert.deepEqual(filterRecipes(items, { ...f, sort: "newest" }).map((r) => r.id), ["b", "c", "a"]);
+  assert.deepEqual(filterRecipes(items, { ...f, proteins: ["beef"], showHidden: true }).map((r) => r.id), ["d", "a"]);
+  assert.deepEqual(filterRecipes(items, { ...f, cuisine: "greek" }).map((r) => r.id), ["b"]);
+  assert.deepEqual(filterRecipes(items, { ...f, favoritesOnly: true }).map((r) => r.id), ["b"]);
+  assert.deepEqual(filterRecipes(items, { ...f, q: "dinner" }).map((r) => r.id), ["b"]);
 });
