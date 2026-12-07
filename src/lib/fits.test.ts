@@ -22,4 +22,9 @@ test("cooking ingredients are not offered on their own", () => {
   assert.equal(eatableAlone("Mayonnaise · Kewpie"), false);
   assert.equal(eatableAlone("Chicken, breast, boneless, skinless, raw"), false);
   assert.equal(eatableAlone("Carrots, raw"), true);
+  assert.equal(eatableAlone("Garlic, raw"), false);
+  assert.equal(eatableAlone("Macaroni, vegetable, enriched, dry"), false);
+  assert.equal(eatableAlone("Fish, tuna, fresh, yellowfin, raw"), false);
+  assert.equal(eatableAlone("Crustaceans, shrimp, raw"), false);
+  assert.equal(eatableAlone("Canned Tuna · Bumble Bee"), true);
 });

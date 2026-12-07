@@ -6,7 +6,14 @@ import type { Offer } from "./dayPlan.ts";
 import type { Macros, Targets, Tolerance } from "./solver.ts";
 
 // Things nobody eats on their own.
-const INGREDIENT = /\b(oil|flour|mayonnaise|mayo|seasoning|spice|sauce|syrup|salt|broth)\b|\b(chicken|beef|pork|turkey|rice|pasta)\b.*\braw\b/i;
+const INGREDIENT = new RegExp(
+  [
+    "\\b(oil|flour|mayonnaise|mayo|seasoning|spices?|sauce|syrup|salt|broth|garlic|ginger|shortening|yeast)\\b",
+    "\\b(chicken|beef|pork|turkey|fish|salmon|shrimp|crustaceans)\\b.*\\braw\\b",
+    "\\b(rice|pasta|macaroni|spaghetti|noodles)\\b.*\\b(raw|dry)\\b",
+  ].join("|"),
+  "i",
+);
 export const eatableAlone = (name: string) => !INGREDIENT.test(name);
 
 export interface Fit {
