@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { lookup } from "node:dns/promises";
 import { requireMember, UsdaError } from "@/lib/usdaServer";
-import { extractJsonLdRecipe } from "@/lib/recipeImport";
+import { extractJsonLdRecipe, extractPageRecipe } from "@/lib/recipeImport";
 import { isPrivateIp, urlProblem } from "@/lib/netGuard";
 
 // POST /api/recipe-import  { url }  ->  { recipe } | { error }
 // Fetches a recipe page and reads its schema.org JSON-LD (what recipe sites
-// publish for Google). Signed-in members only; public addresses only.
+// publish for Google), falling back to the page's own headings and lists. Signed-in members only; public addresses only.
 
 const MAX_BYTES = 3 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
@@ -97,9 +97,9 @@ export async function POST(req: NextRequest) {
     const raw = typeof body.url === "string" ? body.url.trim().slice(0, 2000) : "";
     if (!raw) throw new ImportError("Paste a recipe link first.");
     const { html, finalUrl } = await fetchPage(raw);
-    const recipe = extractJsonLdRecipe(html, finalUrl);
+    const recipe = extractJsonLdRecipe(html, finalUrl) ?? extractPageRecipe(html, finalUrl);
     if (!recipe) {
-      throw new ImportError("No recipe data found on that page. Copy the ingredients and steps and use Paste instead.", 422);
+      throw new ImportError("Couldn't find a recipe on that page. Copy the ingredients and steps and use Paste instead.", 422);
     }
     return NextResponse.json({ recipe });
   } catch (e) {

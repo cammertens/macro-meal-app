@@ -141,6 +141,75 @@ export function extractJsonLdRecipe(html: string, pageUrl: string | null = null)
 }
 
 // ---------------------------------------------------------------------
+// plain page text (sites with no recipe data, e.g. many Webflow blogs)
+// ---------------------------------------------------------------------
+const PAGE_END = /^(comments?\b|reviews?\b|ratings?\b|other recipes|related|more recipes|you (may|might) (also )?like|leave a (reply|comment)|nutrition\b|notes?:?$)/i;
+const LI = "\u0001"; // marks a line that was a list item
+
+/**
+ * Fallback for pages without JSON-LD: take what sits under an "Ingredients"
+ * heading and an "Instructions/Directions" heading. Where a section uses
+ * lists, only list items count, which drops sub-headings ("Rice", "Sauce").
+ * Null unless the lines found really look like ingredients.
+ */
+export function extractPageRecipe(html: string, pageUrl: string | null = null): ImportedRecipe | null {
+  const lines = html
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<(script|style|noscript|svg|template|nav|header|footer|head)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/\s+/g, " ")
+    .replace(/<li\b[^>]*>/gi, `\n${LI}`)
+    .replace(/<\/?(p|div|ul|ol|li|h[1-6]|br|tr|section|article|table)\b[^>]*>/gi, "\n")
+    .split("\n")
+    .map((l) => ({ li: l.includes(LI), text: cleanText(l.split(LI).join(" ")) }));
+
+  // A list item's text may sit in a nested <p>/<div>: carry the mark forward.
+  const merged: { li: boolean; text: string }[] = [];
+  let pending = false;
+  for (const l of lines) {
+    if (!l.text) {
+      pending = pending || l.li;
+      continue;
+    }
+    merged.push({ li: l.li || pending, text: l.text });
+    pending = false;
+  }
+
+  const startsAmount = (t: string) => /^(\d|[½¼¾⅓⅔⅛])/.test(t);
+  let best: { ingredients: string[]; steps: string[] } | null = null;
+
+  merged.forEach((line, i) => {
+    if (!INGREDIENT_HEAD.test(line.text)) return;
+    const rest = merged.slice(i + 1);
+    const stepAt = rest.findIndex((l) => STEP_HEAD.test(l.text));
+    let ing = stepAt >= 0 ? rest.slice(0, stepAt) : rest.slice(0, 80);
+    let after = stepAt >= 0 ? rest.slice(stepAt + 1) : [];
+    const end = after.findIndex((l) => PAGE_END.test(l.text));
+    after = end >= 0 ? after.slice(0, end) : after.slice(0, 80);
+    if (ing.some((l) => l.li)) ing = ing.filter((l) => l.li);
+    if (after.some((l) => l.li)) after = after.filter((l) => l.li);
+    const ingredients = ing.map((l) => l.text).filter((t) => t.length <= 200).slice(0, 100);
+    // At least two lines with amounts, or it's probably a menu or a teaser.
+    if (ingredients.filter(startsAmount).length < 2) return;
+    if (!best || ingredients.length > best.ingredients.length) {
+      best = { ingredients, steps: after.map((l) => l.text).slice(0, 60) };
+    }
+  });
+  if (!best) return null;
+  const found: { ingredients: string[]; steps: string[] } = best;
+
+  const title =
+    html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? html.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "";
+  const serves = merged.map((l) => l.text).find((t) => t.length < 40 && SERVES.test(t))?.match(SERVES);
+  return {
+    title: cleanText(title).slice(0, 120) || "Imported recipe",
+    servings: serves ? parseYield(serves[2]) : null,
+    ingredients: found.ingredients,
+    steps: found.steps,
+    sourceUrl: pageUrl,
+  };
+}
+
+// ---------------------------------------------------------------------
 // pasted text
 // ---------------------------------------------------------------------
 const INGREDIENT_HEAD = /^(ingredients?|you('|’)ll need|what you need)\b[:\s]*$/i;
@@ -228,7 +297,10 @@ export function parseIngredientLine(raw: string): ParsedLine {
   // Leading amount: "1 1/2", "1½", "2-3", "a", "one"
   let amount: number | null = null;
   const num = rest.match(/^((?:\d+\s+)?\d+\/\d+|\d+(?:\.\d+)?\s*[½¼¾⅓⅔⅛]?|[½¼¾⅓⅔⅛])(\s*(?:-|–|to)\s*(?:\d+(?:\.\d+)?|\d+\/\d+))?\s*/);
-  if (num) {
+  // "2-inch knob of ginger": a size, not a count.
+  const isSize = /^[\d.\/½¼¾]+\s*-?\s*(inch(es)?|in\.|cm)(?![a-z])/i.test(rest);
+  if (isSize) check = "That number is a size; enter an amount";
+  if (num && !isSize) {
     amount = parseQuantity(num[1].replace(/(\d)([½¼¾⅓⅔⅛])/, "$1 $2"));
     if (num[2]) check = "Recipe gives a range; using the low end";
     rest = rest.slice(num[0].length);
@@ -273,8 +345,10 @@ export function parseIngredientLine(raw: string): ParsedLine {
     }
   }
 
-  // Prefer a bracketed weight over a count or can.
-  if (paren && (unit === "each" || unit === null)) {
+  // Prefer a bracketed weight over a count, can, cup or spoon: weights need no
+  // conversion. "(5 oz each)" next to a volume is not the total, so leave it.
+  const isVolume = unit === "cup" || unit === "tbsp" || unit === "tsp" || unit === "ml";
+  if (paren && (unit === "each" || unit === null || (isVolume && !/\b(each|per)\b/i.test(paren[0])))) {
     const pAmt = parseQuantity(paren[1].trim());
     const pu = parseUnit(paren[2]);
     if (pAmt && pu && (pu === "oz" || pu === "lb" || pu === "g" || pu === "kg")) {

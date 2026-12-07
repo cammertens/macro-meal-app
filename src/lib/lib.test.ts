@@ -16,7 +16,7 @@ import { packageOptions, defaultPackage, packageText } from "./packages.ts";
 import { solvePortions, checkDay } from "./solver.ts";
 import { buildDraft } from "./importDraft.ts";
 import { isPrivateIp, urlProblem } from "./netGuard.ts";
-import { extractJsonLdRecipe, parseRecipeText, parseIngredientLine, parseYield, cleanText, suggestFoods, usdaQueryFor } from "./recipeImport.ts";
+import { extractPageRecipe, extractJsonLdRecipe, parseRecipeText, parseIngredientLine, parseYield, cleanText, suggestFoods, usdaQueryFor } from "./recipeImport.ts";
 import { SEED_FOODS, SEED_RECIPES } from "../data/savedMeals.ts";
 import { unitOptions, findUnit, ingredientGrams, amountText, ingredientLine, parseTags, recipeMacros, recipeProblems,
   suggestProteins, filterRecipes, titleCase, type RecipeListItem } from "./recipes.ts";
@@ -571,4 +571,28 @@ test("recipe-link guard: private addresses and odd links refused", () => {
   assert.ok(urlProblem("https://x.com:8443/"));
   assert.ok(urlProblem("http://[::1]/"));
   assert.ok(urlProblem("not a link"));
+});
+
+test("page without recipe data: read headings and lists", () => {
+  const html = `<html><head><title>x</title></head><body><nav><ul><li>Recipes</li></ul></nav>
+    <h1>Test Plate</h1><div>Serves 4</div>
+    <h2>Ingredients</h2><h3>Rice</h3><ul><li><p>2.5 cups (450 g) rice</p></li><li>2 cups water</li></ul>
+    <h3>Chicken</h3><ul><li>2 lb (907 g) chicken thighs</li></ul>
+    <h2>Directions</h2><h3>Rice</h3><ol><li>Wash the rice.</li><li>Cook it.</li></ol>
+    <h2>Comments &amp; Ratings</h2><ul><li>Great</li></ul></body></html>`;
+  const r = extractPageRecipe(html)!;
+  assert.equal(r.title, "Test Plate");
+  assert.equal(r.servings, 4);
+  assert.deepEqual(r.ingredients, ["2.5 cups (450 g) rice", "2 cups water", "2 lb (907 g) chicken thighs"]);
+  assert.deepEqual(r.steps, ["Wash the rice.", "Cook it."]);
+  assert.equal(extractPageRecipe("<h2>Ingredients</h2><p>We use the best.</p>"), null);
+});
+
+test("printed weight beats cups; a size is not a count", () => {
+  const rice = parseIngredientLine("2.5 cups (450 g) short-grain rice");
+  assert.equal(rice.amount, 450);
+  assert.equal(rice.unit, "g");
+  assert.equal(parseIngredientLine("3/4 cup (180 ml) soy sauce").unit, "cup");
+  assert.equal(parseIngredientLine("2 cups (5 oz each) yogurt").unit, "cup");
+  assert.equal(parseIngredientLine("2-inch knob of ginger").amount, null);
 });
