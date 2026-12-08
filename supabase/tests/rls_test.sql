@@ -486,6 +486,24 @@ delete from grocery_trips;
 select t_as('00000000-0000-0000-0000-00000000000a');
 select t_assert((select count(*) from grocery_trips) = 1, 'outsider cannot delete a trip');
 
+-- ---------- splitting a combo recipe ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into t_vars select 'combo', save_recipe(null, 'Combo plate', 4, 'serving', '{dinner}', '{Cook A,Cook B,Plate it}', null,
+  (select jsonb_agg(jsonb_build_object('food_id', id, 'amount_grams', 100)) from (select id from foods where household_id = private.my_household_id() order by name limit 2) f))::text;
+select t_expect_error($$select split_recipe((select v::uuid from t_vars where k = 'combo'), '[{"name":"A","positions":[0]},{"name":"B","positions":[0]}]', '[]', true)$$, 'every ingredient goes to exactly one part');
+select t_expect_error($$select split_recipe((select v::uuid from t_vars where k = 'combo'), '[{"name":"A","positions":[0]},{"name":"","positions":[1]}]', '[]', true)$$, 'a part needs a name');
+select t_assert((select count(*) from recipes where title = 'A') = 0, 'a failed split saves nothing');
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_expect_error($$select split_recipe((select v::uuid from t_vars where k = 'combo'), '[{"name":"A","positions":[0]},{"name":"B","positions":[1]}]', '[]', true)$$, 'another household cannot split it');
+select t_as('00000000-0000-0000-0000-00000000000a');
+select split_recipe((select v::uuid from t_vars where k = 'combo'),
+  '[{"name":"Part A","positions":[0],"steps":[0,2]},{"name":"Part B","positions":[1],"steps":[1,2]}]',
+  '[{"name":"A and B","parts":[0,1]},{"name":"A only","parts":[0]}]', true);
+select t_assert((select steps from recipes where title = 'Part A') = '{Cook A,Plate it}', 'part keeps its own steps');
+select t_assert((select base_servings from recipes where title = 'Part B') = 4, 'part keeps the servings');
+select t_assert((select count(*) from saved_meal_parts p join saved_meals m on m.id = p.saved_meal_id where m.name in ('A and B', 'A only')) = 3, 'meals combine the parts');
+select t_assert((select archived from recipes where title = 'Combo plate'), 'original is hidden, not deleted');
+
 -- ---------- Regenerating the code locks out the old one ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 select regenerate_invite_code();

@@ -201,6 +201,7 @@ export default function RecipeView({
       {/* ---------- actions ---------- */}
       <div className="flex flex-wrap gap-2">
         <Link href={`/cookbook/recipes/${recipe.id}/edit`} className={ui.button}>Edit</Link>
+        {recipe.ingredients.length > 1 && <Link href={`/cookbook/recipes/${recipe.id}/split`} className={ui.ghost}>Split into parts</Link>}
         <button type="button" className={ui.ghost} disabled={busy} onClick={() => setArchived(!recipe.archived)}>
           {recipe.archived ? "Unhide" : "Hide"}
         </button>
