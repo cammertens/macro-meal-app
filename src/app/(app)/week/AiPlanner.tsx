@@ -34,7 +34,7 @@ export default function AiPlanner({ start, meals, sources, members, slots, entri
   const byKey = new Map(sources.map((s) => [s.key, s]));
   const options = [
     ...meals.filter((m) => !m.archived).map((m) => ({ key: `m:${m.id}`, name: m.name })),
-    ...sources.filter((s) => s.kind === "recipe" && !s.archived).map((s) => ({ key: s.key, name: `${s.name} (recipe)` })),
+    ...sources.filter((s) => s.kind === "recipe" && !s.archived && !s.pickProtein).map((s) => ({ key: s.key, name: `${s.name} (recipe)` })),
   ];
 
   /** One person's plate of a pick, at their usual portion. */

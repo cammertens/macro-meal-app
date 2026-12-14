@@ -13,6 +13,7 @@ export interface MealSource {
   measure: Measure; // foods
   portions: Portion[]; // foods, default serving first
   servingLabel: string; // recipes
+  pickProtein?: boolean; // a base: the protein is chosen when it is planned
 }
 
 export interface MealMember {

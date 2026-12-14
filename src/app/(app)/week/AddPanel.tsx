@@ -1,11 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ui } from "@/lib/forms";
 import { parseQuantity, formatQuantity, type UnitSystem } from "@/lib/units";
 import { ingredientGrams, unitOptions } from "@/lib/recipes";
 import { addDays, dayName, monthDay } from "@/lib/plan";
+import { comboName } from "@/lib/protein";
+import ProteinFields, { proteinAmount, type ProteinPick } from "./ProteinFields";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
 import type { Entry, Slot } from "./types";
 
@@ -38,13 +41,77 @@ export default function AddPanel({
   const [askConflict, setAskConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [protein, setProtein] = useState<ProteinPick>({ key: null, amount: "", unitKey: "oz", portions: {} });
+  const router = useRouter();
 
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const match = (name: string) => words.every((w) => name.toLowerCase().includes(w));
   const mealChoices = meals.filter((m) => !m.archived && (!noCookOnly || m.noCook) && match(`${m.name} ${m.tags.join(" ")}`));
-  const sourceChoices = noCookOnly || !q.trim() ? [] : sources.filter((s) => !s.archived && match(s.name)).slice(0, 20);
+  // Pick-your-protein bases are dinners, so they're listed without typing.
+  const sourceChoices = noCookOnly ? [] : sources.filter((s) => !s.archived && (q.trim() ? match(s.name) : s.pickProtein)).slice(0, 20);
 
   const source = pick?.kind === "source" ? pick.source : null;
+  const base = source?.pickProtein ? source : null;
+  const foods = sources.filter((s) => s.kind === "food");
+  const proteinFood = foods.find((f) => f.key === protein.key) ?? null;
+
+  /** The meal already made for this base and protein, if there is one. */
+  const comboFor = (food: MealSource) =>
+    meals.find((m) => base && m.name === comboName(base.name, food.name) && [base.key, food.key].every((k) => m.parts.some((p) => p.sourceKey === k)));
+
+  // Start from what was used last time for this pairing.
+  function chooseProtein(food: MealSource) {
+    const meal = comboFor(food);
+    const part = meal?.parts.find((p) => p.sourceKey === food.key);
+    const unit = part && unitOptions(food.portions, food.measure).find((o) => o.label === part.displayUnit);
+    const fallback = food.measure === "ml" ? "ml" : "oz";
+    setProtein({
+      key: food.key,
+      amount: part ? String(unit ? part.displayAmount : part.amount) : "",
+      unitKey: unit ? unit.key : part ? (food.measure === "ml" ? "ml" : "g") : fallback,
+      portions: meal?.portions ?? {},
+    });
+  }
+
+  /** Make or update the "base with protein" meal and return its id. */
+  async function saveCombo(): Promise<string | null> {
+    if (!base || !proteinFood) return null;
+    const { typed, unit, grams } = proteinAmount(protein, proteinFood);
+    const meal = comboFor(proteinFood);
+    const isProtein = (key: string) => key === proteinFood.key;
+    const keys = meal ? meal.parts : [
+      { sourceKey: base.key, amount: 1, displayAmount: 1, displayUnit: null, mode: "linked" as const, isCount: false },
+      { sourceKey: proteinFood.key, amount: 0, displayAmount: null, displayUnit: null, mode: "linked" as const, isCount: false },
+    ];
+    const { data, error } = await createClient().rpc("save_saved_meal", {
+      p_id: meal?.id ?? null,
+      p_name: meal?.name ?? comboName(base.name, proteinFood.name),
+      p_cook_style: meal?.cookStyle ?? "plated",
+      p_no_cook: meal?.noCook ?? false,
+      p_tags: meal?.tags ?? ["dinner"],
+      // Sides added to this meal by hand are kept as they are.
+      p_parts: keys.map((p) => {
+        const recipe = p.sourceKey.startsWith("r:");
+        const amount = isProtein(p.sourceKey) ? grams : p.amount;
+        return {
+          recipe_id: recipe ? p.sourceKey.slice(2) : null,
+          food_id: recipe ? null : p.sourceKey.slice(2),
+          servings: recipe ? amount : null,
+          quantity_grams: recipe ? null : amount,
+          display_amount: isProtein(p.sourceKey) ? typed : p.displayAmount,
+          display_unit: isProtein(p.sourceKey) ? unit!.label : p.displayUnit,
+          mode: p.mode,
+          is_count: p.isCount,
+        };
+      }),
+      p_portions: members.map((m) => ({ member_id: m.id, multiplier: protein.portions[m.id] ?? meal?.portions[m.id] ?? 1 })),
+    });
+    if (error) {
+      setError(error.message);
+      return null;
+    }
+    return data as string;
+  }
   const options = source?.kind === "food" ? unitOptions(source.portions, source.measure) : [];
   const unit = options.find((o) => o.key === unitKey) ?? options[0];
   const typed = parseQuantity(amount);
@@ -55,6 +122,7 @@ export default function AddPanel({
     setAskConflict(false);
     setError(null);
     setUnitKey("");
+    setProtein({ key: null, amount: "", unitKey: "oz", portions: {} });
     const first = p.kind === "source" && p.source.kind === "food" ? unitOptions(p.source.portions, p.source.measure)[0] : null;
     setAmount(first?.key === "g" ? "100" : "1");
   }
@@ -67,24 +135,36 @@ export default function AddPanel({
   async function save(mode: "add" | "skip" | "replace") {
     if (!pick) return;
     if (who.length === 0) return setError("Pick who is eating.");
-    if (source && (sent == null || sent <= 0 || sent > (source.kind === "recipe" ? 50 : 10000))) {
+    if (base) {
+      const { grams } = proteinAmount(protein, proteinFood);
+      if (!proteinFood) return setError("Pick a protein.");
+      if (grams == null || grams <= 0 || grams > 10000) return setError("Enter how much protein per serving (like 4 or 6).");
+    } else if (source && (sent == null || sent <= 0 || sent > (source.kind === "recipe" ? 50 : 10000))) {
       return setError("Enter a sensible amount (like 2, 1.5 or 1/2).");
     }
     setBusy(true);
     setError(null);
     const supabase = createClient();
+    let mealId = pick.kind === "meal" ? pick.meal.id : null;
+    if (base) {
+      mealId = await saveCombo();
+      if (!mealId) return setBusy(false);
+      router.refresh(); // so the week knows the new meal's name and portions
+    }
+    // A base goes on the plan as its meal, not as a lone recipe.
+    const single = base ? null : source;
     const ids = {
-      saved_meal_id: pick.kind === "meal" ? pick.meal.id : null,
-      recipe_id: source?.kind === "recipe" ? source.id : null,
-      food_id: source?.kind === "food" ? source.id : null,
+      saved_meal_id: mealId,
+      recipe_id: single?.kind === "recipe" ? single.id : null,
+      food_id: single?.kind === "food" ? single.id : null,
     };
     let message: string;
     if (everyDay) {
       const { error } = await supabase.from("daily_items").insert(
         who.map((member_id) => ({
           household_id: householdId, member_id, slot_id: slotId, ...ids,
-          servings: source?.kind === "recipe" ? sent : null,
-          quantity_grams: source?.kind === "food" ? sent : null,
+          servings: single?.kind === "recipe" ? sent : null,
+          quantity_grams: single?.kind === "food" ? sent : null,
         })),
       );
       setBusy(false);
@@ -94,7 +174,7 @@ export default function AddPanel({
       const { data, error } = await supabase.rpc("add_to_plan", {
         p_start: date, p_days: days, p_slot: slotId, p_member_ids: who,
         p_saved_meal_id: ids.saved_meal_id, p_recipe_id: ids.recipe_id, p_food_id: ids.food_id,
-        p_amount: sent, p_mode: mode,
+        p_amount: mealId ? null : sent, p_mode: mode,
       });
       setBusy(false);
       if (error) return setError(error.message);
@@ -139,7 +219,7 @@ export default function AddPanel({
             {sourceChoices.map((s) => (
               <li key={s.key}>
                 <button type="button" className="block w-full py-2 text-left" onClick={() => choose({ kind: "source", source: s })}>
-                  {s.name} <span className="text-xs text-stone-400">{s.kind}</span>
+                  {s.name} <span className="text-xs text-stone-400">{s.pickProtein ? "pick protein" : s.kind}</span>
                 </button>
               </li>
             ))}
@@ -154,7 +234,7 @@ export default function AddPanel({
           <p className="font-medium">
             {name} <button type="button" className="text-sm font-normal text-brand underline" onClick={() => setPick(null)}>change</button>
           </p>
-          {source && (
+          {source && !base && (
             <div className="flex items-center gap-2">
               <div className="w-24 shrink-0">
                 <input className={`${ui.input} mt-0`} inputMode="decimal" aria-label="Amount" value={amount} onChange={(e) => setAmount(e.target.value)} />
@@ -170,6 +250,11 @@ export default function AddPanel({
             </div>
           )}
           {pick.kind === "meal" && <p className="text-xs text-stone-500">Each person gets their saved usual portion.</p>}
+          {base && (
+            <ProteinFields base={base} foods={foods} pick={protein} onChoose={chooseProtein}
+              onChange={(patch) => setProtein((p) => ({ ...p, ...patch }))}
+              eating={members.filter((m) => who.includes(m.id))} unitSystem={unitSystem} />
+          )}
           <div className="flex flex-wrap gap-3 text-sm">
             {members.map((m) => (
               <label key={m.id} className="flex items-center gap-1">

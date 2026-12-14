@@ -30,6 +30,7 @@ interface State {
   servings: string;
   steps: string[];
   sourceUrl: string | null;
+  tags?: string[];
   lines: Line[];
   addingFor: number | null; // line waiting for a hand-added food
 }
@@ -233,7 +234,7 @@ export default function RecipeImport({
         title: st.title.trim() || "Imported recipe",
         servings: servings > 0 && servings <= 100 ? servings : 4,
         url: st.sourceUrl ?? undefined,
-        tags: [],
+        tags: st.tags ?? [],
         steps: st.steps.map((s) => s.slice(0, 2000)).slice(0, 60),
         ings: used.map(({ l, key }) => ({
           f: key,

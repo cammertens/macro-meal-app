@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ui } from "@/lib/forms";
+import { PICK_PROTEIN_TAG } from "@/lib/protein";
 import { formatQuantity, parseQuantity, type Measure, type Portion } from "@/lib/units";
 import {
   CUISINES, PROTEINS, findUnit, formatAmount, ingredientGrams, isZeroAmount, parseTags, recipeMacros, recipeProblems,
@@ -453,6 +454,14 @@ export default function RecipeEditor({
           </div>
         ))}
         <button type="button" className={ui.ghost} onClick={() => set("steps", [...d.steps, ""])}>+ Add step</button>
+      </div>
+
+      <div className={`${ui.card} space-y-1`}>
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" checked={tagList.includes(PICK_PROTEIN_TAG)} onChange={() => toggleTag(PICK_PROTEIN_TAG)} />
+          Pick the protein when planning
+        </label>
+        <p className="text-xs text-stone-500">Leave the protein out of the ingredients. You&apos;ll choose it, and how much, when you add this to a day.</p>
       </div>
 
       {/* ---------- filters: protein, cuisine, tags ---------- */}

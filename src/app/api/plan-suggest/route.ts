@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
           return s ? [{ amount: p.amount, per1: s.per1, mode: p.mode }] : [];
         }), 1),
       })),
-      ...data.sources.filter((s) => s.kind === "recipe" && !s.archived).map((s) => ({ key: s.key, name: s.name, tags: [], ...s.per1 })),
+      ...data.sources.filter((s) => s.kind === "recipe" && !s.archived && !s.pickProtein).map((s) => ({ key: s.key, name: s.name, tags: [], ...s.per1 })),
     ].slice(0, 200);
     if (options.length === 0) return fail("Add a recipe or saved meal first, so there's something to pick from.", 422);
 

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ui } from "@/lib/forms";
+import { PICK_PROTEIN_TAG, SHEET_BASES } from "@/lib/protein";
 import { SEED_FOODS, SEED_RECIPES } from "@/data/savedMeals";
 import FoodMatcher, { type MyFood } from "../FoodMatcher";
 
@@ -63,15 +64,17 @@ export default function ImportSavedMeals({
   const matchedCount = usage.filter(([k]) => map[k]).length;
 
   const saved = new Set(savedTitles);
-  const recipeRows = SEED_RECIPES.map((r) => ({ r, done: saved.has(r.title.toLowerCase()) }));
+  const recipeRows = SEED_RECIPES.map((r) => ({ r, done: saved.has((SHEET_BASES[r.title]?.title ?? r.title).toLowerCase()) }));
   const doneCount = recipeRows.filter((x) => x.done).length;
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
 
   /** Hand one recipe to the review screen, which finds foods for just its ingredients. */
   function review(seed: (typeof SEED_RECIPES)[number]) {
+    const base = SHEET_BASES[seed.title]; // saved without its protein
     const state = {
       v: 1,
-      title: seed.title,
+      title: base?.title ?? seed.title,
+      tags: base ? [PICK_PROTEIN_TAG] : [],
       servings: String(seed.servings),
       steps: seed.steps ?? [],
       sourceUrl: seed.url ?? null,
@@ -83,7 +86,7 @@ export default function ImportSavedMeals({
         name: SEED_FOODS[i.f].name,
         check: i.check,
         foodId: map[i.f] ?? null, // matched here earlier
-        skip: false,
+        skip: base?.skip.includes(i.f) ?? false,
       })),
       addingFor: null,
     };
@@ -173,7 +176,7 @@ export default function ImportSavedMeals({
                   <span className="min-w-0">
                     <span className={`block font-medium ${done ? "text-stone-400" : ""}`}>{r.title}</span>
                     <span className="block text-xs text-stone-500">
-                      {done ? "Saved ✓" : `${r.ings.length} ingredients · ${r.servings} serving${r.servings === 1 ? "" : "s"}`}
+                      {done ? "Saved ✓" : `${r.ings.length} ingredients · ${r.servings} serving${r.servings === 1 ? "" : "s"}${SHEET_BASES[r.title] ? " · pick protein" : ""}`}
                     </span>
                   </span>
                   {!done && (
