@@ -8,6 +8,7 @@ import { ui } from "@/lib/forms";
 import type { UnitSystem } from "@/lib/units";
 import { formatAmount, ingredientLine, proteinLabel, titleCase, type Macros } from "@/lib/recipes";
 import FavoriteStar from "../FavoriteStar";
+import { SAUCE_TAG, sauceReady } from "@/lib/sauce";
 
 export interface ViewRecipe {
   id: string;
@@ -54,6 +55,8 @@ export default function RecipeView({
   const [msg, setMsg] = useState<string | null>(null);
 
   const factor = servings / recipe.baseServings;
+  const isSauce = recipe.tags.includes(SAUCE_TAG);
+  const servingName = (n: number) => `${recipe.servingLabel}${n === 1 || sauceReady(recipe.tags, recipe.servingLabel) ? "" : "s"}`;
   const per = {
     kcal: recipe.total.kcal / recipe.baseServings,
     protein: recipe.total.protein / recipe.baseServings,
@@ -84,7 +87,7 @@ export default function RecipeView({
     if (error) {
       return setMsg(error.code === "23503" ? "It's used in a saved meal, daily item or meal plan, so it can't be deleted. Hide it instead." : error.message);
     }
-    router.replace("/cookbook?tab=recipes");
+    router.replace(`/cookbook?tab=${isSauce ? "sauces" : "recipes"}`);
     router.refresh();
   }
 
@@ -109,6 +112,12 @@ export default function RecipeView({
         </div>
       )}
 
+      {isSauce && !sauceReady(recipe.tags, recipe.servingLabel) && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          To use this as a sauce, <Link className="underline" href={`/cookbook/recipes/${recipe.id}/edit`}>enter how many tablespoons a batch makes</Link>.
+        </p>
+      )}
+
       {/* ---------- macros ---------- */}
       <div className={ui.card}>
         <p className="text-sm text-stone-500">Per {recipe.servingLabel}</p>
@@ -119,8 +128,7 @@ export default function RecipeView({
           <div><span className="block font-semibold">{r1(per.carbs)} g</span><span className="text-stone-500">Carbs</span></div>
         </div>
         <p className="mt-2 text-xs text-stone-500">
-          Makes {formatAmount(recipe.baseServings)} {recipe.servingLabel}
-          {recipe.baseServings === 1 ? "" : "s"} · whole recipe {Math.round(recipe.total.kcal)} kcal
+          Makes {formatAmount(recipe.baseServings)} {servingName(recipe.baseServings)} · whole recipe {Math.round(recipe.total.kcal)} kcal
         </p>
       </div>
 
@@ -145,8 +153,7 @@ export default function RecipeView({
           <span className="text-sm text-stone-600">For</span>
           <button type="button" className="h-8 w-8 rounded-full border border-stone-300 text-lg" aria-label="Fewer servings" onClick={() => step(-1)}>−</button>
           <span className="min-w-16 text-center font-semibold">
-            {formatAmount(servings)} {recipe.servingLabel}
-            {servings === 1 ? "" : "s"}
+            {formatAmount(servings)} {servingName(servings)}
           </span>
           <button type="button" className="h-8 w-8 rounded-full border border-stone-300 text-lg" aria-label="More servings" onClick={() => step(1)}>+</button>
           {servings !== recipe.baseServings && (
@@ -199,9 +206,11 @@ export default function RecipeView({
       )}
 
       {/* ---------- actions ---------- */}
+      {!recipe.archived && (
+        <Link href={`/week?add=${recipe.id}`} className={`${ui.button} block text-center`}>Add to a day</Link>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Link href={`/cookbook/recipes/${recipe.id}/edit`} className={ui.button}>Edit</Link>
-        {recipe.ingredients.length > 1 && <Link href={`/cookbook/recipes/${recipe.id}/split`} className={ui.ghost}>Split into parts</Link>}
+        <Link href={`/cookbook/recipes/${recipe.id}/edit`} className={ui.ghost}>Edit</Link>
         <button type="button" className={ui.ghost} disabled={busy} onClick={() => setArchived(!recipe.archived)}>
           {recipe.archived ? "Unhide" : "Hide"}
         </button>
@@ -211,6 +220,9 @@ export default function RecipeView({
           </button>
         )}
       </div>
+      {recipe.ingredients.length > 1 && !isSauce && (
+        <Link href={`/cookbook/recipes/${recipe.id}/split`} className="block text-xs text-stone-500 underline">Split into parts</Link>
+      )}
       {recipe.usedInPlans && <p className="text-xs text-stone-500">On a meal plan, so it can be hidden but not deleted.</p>}
       {msg && <p className="text-sm text-stone-700">{msg}</p>}
     </div>

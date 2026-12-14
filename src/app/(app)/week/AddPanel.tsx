@@ -15,8 +15,9 @@ import type { Entry, Slot } from "./types";
 type Pick = { kind: "meal"; meal: SavedMeal } | { kind: "source"; source: MealSource };
 
 export default function AddPanel({
-  date, today, meals, sources, members, slots, entries, householdId, unitSystem, onDone, onClose,
+  date, today, meals, sources, members, slots, entries, householdId, unitSystem, onDone, onClose, presetKey = null,
 }: {
+  presetKey?: string | null; // start with this recipe already picked
   date: string;
   today: string;
   meals: SavedMeal[];
@@ -32,7 +33,10 @@ export default function AddPanel({
   const [slotId, setSlotId] = useState((slots.find((s) => s.name === "Dinner") ?? slots[0]).id);
   const [q, setQ] = useState("");
   const [noCookOnly, setNoCookOnly] = useState(false);
-  const [pick, setPick] = useState<Pick | null>(null);
+  const [pick, setPick] = useState<Pick | null>(() => {
+    const source = sources.find((s) => s.key === presetKey);
+    return source ? { kind: "source", source } : null;
+  });
   const [amount, setAmount] = useState("1");
   const [unitKey, setUnitKey] = useState("");
   const [who, setWho] = useState<string[]>(members.map((m) => m.id));
@@ -219,7 +223,7 @@ export default function AddPanel({
             {sourceChoices.map((s) => (
               <li key={s.key}>
                 <button type="button" className="block w-full py-2 text-left" onClick={() => choose({ kind: "source", source: s })}>
-                  {s.name} <span className="text-xs text-stone-400">{s.pickProtein ? "pick protein" : s.kind}</span>
+                  {s.name} <span className="text-xs text-stone-400">{s.pickProtein ? "pick protein" : s.sauce ? "sauce" : s.kind}</span>
                 </button>
               </li>
             ))}
@@ -244,7 +248,7 @@ export default function AddPanel({
                   {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
                 </select>
               ) : (
-                <span className="text-sm">× {source.servingLabel || "serving"} each</span>
+                <span className="text-sm">{source.sauce ? "tbsp each" : `× ${source.servingLabel || "serving"} each`}</span>
               )}
               {unit && sent ? <span className="shrink-0 text-xs text-stone-500">{formatQuantity(sent, source.measure, unitSystem)}</span> : null}
             </div>

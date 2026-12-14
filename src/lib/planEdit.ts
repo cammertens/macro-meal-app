@@ -26,24 +26,36 @@ export interface DishItem {
   partMode: string | null;
 }
 
-/** The same dish on another person or day has the same key. */
-export function dishKey(group: Omit<DishEntry, "id">[] | DishEntry[]): string {
+const recipeOf = (e: Omit<DishEntry, "id">) => e.from_recipe_id ?? e.recipe_id;
+const NO_SAUCES: ReadonlySet<string> = new Set();
+
+/**
+ * The same dish on another person or day has the same key. A sauce added to a
+ * dish doesn't change which dish it is. `sauces` holds sauce recipe ids.
+ */
+export function dishKey(group: Omit<DishEntry, "id">[] | DishEntry[], sauces = NO_SAUCES): string {
   const meal = group.find((e) => e.saved_meal_id)?.saved_meal_id;
   if (meal) return `m:${meal}`;
-  const recipe = group.find((e) => e.from_recipe_id ?? e.recipe_id);
-  if (recipe) return `r:${recipe.from_recipe_id ?? recipe.recipe_id}`;
-  return `f:${group.map((e) => e.food_id).sort().join("+")}`;
+  const main = group.map(recipeOf).find((id) => id && !sauces.has(id));
+  if (main) return `r:${main}`;
+  const plain = group.filter((e) => !recipeOf(e));
+  if (plain.length) return `f:${plain.map((e) => e.food_id).sort().join("+")}`;
+  return `r:${group.map(recipeOf).find(Boolean)}`; // a sauce on its own
 }
 
 export function dishTitle(
   group: DishEntry[],
   mealName: (id: string) => string | undefined,
   sourceName: (key: string) => string | undefined,
+  sauces = NO_SAUCES,
 ): string {
-  const key = dishKey(group);
+  const key = dishKey(group, sauces);
   if (key.startsWith("m:")) return mealName(key.slice(2)) ?? "Meal (since deleted)";
-  if (key.startsWith("r:")) return sourceName(key) ?? "Unknown";
-  return group.map((e) => sourceName(`f:${e.food_id}`) ?? "Unknown").join(" + ");
+  const base = key.startsWith("r:")
+    ? [sourceName(key) ?? "Unknown"]
+    : group.filter((e) => !recipeOf(e)).map((e) => sourceName(`f:${e.food_id}`) ?? "Unknown");
+  const added = [...new Set(group.map(recipeOf))].filter((id): id is string => !!id && sauces.has(id) && `r:${id}` !== key);
+  return [...base, ...added.map((id) => sourceName(`r:${id}`) ?? "Sauce")].join(" + ");
 }
 
 export const rowKey = (i: Pick<DishItem, "foodId" | "fromRecipeId">) => `${i.fromRecipeId ?? ""}|${i.foodId}`;

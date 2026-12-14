@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { ui } from "@/lib/forms";
 import { PICK_PROTEIN_TAG } from "@/lib/protein";
+import { SAUCE_TAG, SAUCE_UNIT } from "@/lib/sauce";
 import { formatQuantity, parseQuantity, type Measure, type Portion } from "@/lib/units";
 import {
   CUISINES, PROTEINS, findUnit, formatAmount, ingredientGrams, isZeroAmount, parseTags, recipeMacros, recipeProblems,
@@ -79,14 +80,16 @@ export default function RecipeEditor({
   foods,
   recipe,
   addedFoodId,
+  asSauce = false,
 }: {
   foods: EditorFood[];
   recipe: EditorRecipe | null;
   addedFoodId: string | null;
+  asSauce?: boolean; // a new recipe started from the Sauces tab
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const draftKey = `macro:recipe-draft:${recipe?.id ?? "new"}`;
+  const draftKey = `macro:recipe-draft:${recipe?.id ?? (asSauce ? "new-sauce" : "new")}`;
   const foodById = useMemo(() => new Map(foods.map((f) => [f.id, f])), [foods]);
   const optionsFor = (foodId: string) => unitOptions(foodById.get(foodId)?.portions ?? [], foodById.get(foodId)?.measure);
 
@@ -94,15 +97,18 @@ export default function RecipeEditor({
   const initial: Draft = useMemo(() => {
     if (!recipe) {
       return {
-        v: 1, title: "", servings: "4", servingLabel: "", tags: "", proteins: [], proteinsTouched: false,
+        v: 1, title: "", servings: asSauce ? "" : "4", servingLabel: asSauce ? SAUCE_UNIT : "", tags: asSauce ? SAUCE_TAG : "",
+        proteins: [], proteinsTouched: asSauce,
         cuisine: "", sourceUrl: "", steps: [""], rows: [],
       };
     }
+    // Tagged a sauce but never measured: ask for tablespoons instead of reusing the servings.
+    const unmeasured = recipe.tags.includes(SAUCE_TAG) && recipe.servingLabel !== SAUCE_UNIT;
     return {
       v: 1,
       title: recipe.title,
-      servings: formatAmount(recipe.baseServings),
-      servingLabel: recipe.servingLabel === "serving" ? "" : recipe.servingLabel,
+      servings: unmeasured ? "" : formatAmount(recipe.baseServings),
+      servingLabel: unmeasured ? SAUCE_UNIT : recipe.servingLabel === "serving" ? "" : recipe.servingLabel,
       tags: recipe.tags.join(", "),
       proteins: recipe.proteins,
       proteinsTouched: recipe.proteins.length > 0,
@@ -231,6 +237,21 @@ export default function RecipeEditor({
   const toggleProtein = (k: string) =>
     setD((x) => ({ ...x, proteinsTouched: true, proteins: proteins.includes(k) ? proteins.filter((p) => p !== k) : [...proteins, k] }));
 
+  const isSauce = tagList.includes(SAUCE_TAG);
+  // A sauce is counted in tablespoons, so the batch size has to be entered again.
+  const setSauce = (on: boolean) =>
+    setD((x) => {
+      const others = parseTags(x.tags).filter((t) => t !== SAUCE_TAG);
+      return {
+        ...x,
+        tags: (on ? [...others, SAUCE_TAG] : others).join(", "),
+        servingLabel: on ? SAUCE_UNIT : initial.servingLabel === SAUCE_UNIT ? "" : initial.servingLabel,
+        servings: on
+          ? (initial.servingLabel === SAUCE_UNIT ? initial.servings : "")
+          : initial.servingLabel === SAUCE_UNIT ? "4" : initial.servings || "4",
+      };
+    });
+
   // ---------- save ----------
   async function save() {
     setError(null);
@@ -253,7 +274,7 @@ export default function RecipeEditor({
       p_id: recipe?.id ?? null,
       p_title: d.title,
       p_base_servings: servings,
-      p_serving_label: d.servingLabel,
+      p_serving_label: isSauce ? SAUCE_UNIT : d.servingLabel,
       p_tags: tagList,
       p_steps: d.steps,
       p_source_url: d.sourceUrl,
@@ -283,13 +304,13 @@ export default function RecipeEditor({
     router.refresh();
   }
 
-  const returnTo = recipe ? `/cookbook/recipes/${recipe.id}/edit` : "/cookbook/recipes/new";
-  const backHref = recipe ? `/cookbook/recipes/${recipe.id}` : "/cookbook?tab=recipes";
+  const returnTo = recipe ? `/cookbook/recipes/${recipe.id}/edit` : `/cookbook/recipes/new${asSauce ? "?sauce=1" : ""}`;
+  const backHref = recipe ? `/cookbook/recipes/${recipe.id}` : `/cookbook?tab=${asSauce ? "sauces" : "recipes"}`;
 
   return (
     <section className="space-y-4 pb-8">
-      <Link href={backHref} className="text-sm text-brand">‹ {recipe ? "Recipe" : "Recipes"}</Link>
-      <h1 className="text-2xl font-bold">{recipe ? "Edit recipe" : "New recipe"}</h1>
+      <Link href={backHref} className="text-sm text-brand">‹ {recipe ? "Recipe" : asSauce ? "Sauces" : "Recipes"}</Link>
+      <h1 className="text-2xl font-bold">{recipe ? (isSauce ? "Edit sauce" : "Edit recipe") : isSauce ? "New sauce" : "New recipe"}</h1>
 
       {restored && (
         <div className="flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -304,6 +325,17 @@ export default function RecipeEditor({
           Name
           <input className={ui.input} value={d.title} maxLength={120} onChange={(e) => set("title", e.target.value)} placeholder="e.g. Chicken rice bowls" />
         </label>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={isSauce} onChange={(e) => setSauce(e.target.checked)} />
+          This is a sauce or dressing
+        </label>
+        {isSauce ? (
+          <label className={ui.label}>
+            Makes how many tablespoons?
+            <input className={ui.input} type="number" inputMode="decimal" min="1" step="0.5" value={d.servings} onChange={(e) => set("servings", e.target.value)} />
+            <span className="mt-1 block text-xs font-normal text-stone-500">Measure it next time you make a batch (1 cup = 16 tbsp). Macros are then worked out per tablespoon.</span>
+          </label>
+        ) : (
         <div className="grid grid-cols-2 gap-3">
           <label className={ui.label}>
             Makes (servings)
@@ -314,6 +346,7 @@ export default function RecipeEditor({
             <input className={ui.input} value={d.servingLabel} maxLength={40} onChange={(e) => set("servingLabel", e.target.value)} placeholder="serving" />
           </label>
         </div>
+        )}
       </div>
 
       {/* ---------- ingredients ---------- */}

@@ -13,6 +13,7 @@ import {
   amountUnits, defaultUnit, dishItems, rowKey, showAmount, stepGrams, typedGrams,
   type AmountUnit, type RecipeContents,
 } from "@/lib/planEdit";
+import { sauceAmounts, sauceTbsp } from "@/lib/sauce";
 import type { MealMember, MealSource } from "../cookbook/meals/types";
 import type { Entry } from "./types";
 
@@ -32,6 +33,17 @@ interface Row {
   modes: (string | null)[];
   typing: (string | null)[]; // what's in the box while it isn't a number yet
 }
+
+/** A sauce in the dish: typed in tablespoons, stored as its ingredients. */
+interface SauceRow {
+  recipeId: string;
+  tbsp: number[]; // per plate
+  kept: ({ foodId: string; grams: number }[] | null)[]; // as planned, until that amount changes
+  modes: (string | null)[];
+  typing: (string | null)[];
+}
+
+const TBSP: AmountUnit = { id: "tbsp", label: "tbsp", size: 1, step: 0.5 };
 
 interface LoadedRecipe {
   id: string;
@@ -59,6 +71,8 @@ export default function EditDish({
   const unitsFor = (id: string) => amountUnits(food(id) ?? { measure: "g", portions: [] }, unitSystem);
 
   const [rows, setRows] = useState<Row[] | null>(null);
+  const [sauceRows, setSauceRows] = useState<SauceRow[]>([]);
+  const sauceSources = sources.filter((s) => s.sauce);
   const [copy, setCopy] = useState(false);
   const [search, setSearch] = useState("");
   const [changed, setChanged] = useState(false);
@@ -85,8 +99,21 @@ export default function EditDish({
       }
       try {
         const table = new Map<string, Row>();
+        const found = new Map<string, SauceRow>();
+        const blank = (recipeId: string): SauceRow => ({
+          recipeId, tbsp: plates.map(() => 0), kept: plates.map(() => null),
+          modes: plates.map(() => null), typing: plates.map(() => null),
+        });
         plates.forEach((plate, p) => {
           for (const item of dishItems(plate.group, recipes)) {
+            const sauceId = item.fromRecipeId;
+            if (sauceId && byKey.get(`r:${sauceId}`)?.sauce) {
+              const sauce = found.get(sauceId) ?? blank(sauceId);
+              sauce.kept[p] = [...(sauce.kept[p] ?? []), { foodId: item.foodId, grams: item.grams }];
+              sauce.modes[p] = item.partMode;
+              found.set(sauceId, sauce);
+              continue;
+            }
             const key = rowKey(item);
             const row = table.get(key) ?? {
               key, foodId: item.foodId, fromRecipeId: item.fromRecipeId,
@@ -98,6 +125,11 @@ export default function EditDish({
             table.set(key, row);
           }
         });
+        for (const s of found.values()) {
+          const contents = byKey.get(`r:${s.recipeId}`)!.sauce!;
+          s.tbsp = s.kept.map((items) => (items ? sauceTbsp(items, contents) : 0));
+        }
+        setSauceRows([...found.values()]);
         setRows([...table.values()]);
       } catch (e) {
         setError((e as Error).message);
@@ -117,12 +149,31 @@ export default function EditDish({
       typing: r.typing.map((t, i) => (i === p ? typing : t)),
     })));
 
+  const changeSauces = (next: SauceRow[]) => {
+    setSauceRows(next);
+    setChanged(true);
+  };
+  const setSauceCell = (id: string, p: number, tbsp: number, typing: string | null) =>
+    changeSauces(sauceRows.map((s) => (s.recipeId !== id ? s : {
+      ...s,
+      tbsp: s.tbsp.map((t, i) => (i === p ? tbsp : t)),
+      kept: s.kept.map((k, i) => (i === p && tbsp !== s.tbsp[p] ? null : k)),
+      typing: s.typing.map((t, i) => (i === p ? typing : t)),
+    })));
+  const addSauce = (id: string) => {
+    if (!id || sauceRows.some((s) => s.recipeId === id)) return;
+    changeSauces([...sauceRows, {
+      recipeId: id, tbsp: plates.map(() => 2), kept: plates.map(() => null),
+      modes: plates.map(() => null), typing: plates.map(() => null),
+    }]);
+  };
+
   function addFood(s: MealSource) {
     const same = rows!.find((r) => r.foodId === s.id);
     if (!same) {
       const grams = usualGrams(s);
       // Belongs to the recipe being edited, so its name and steps stay with it.
-      const fromRecipeId = rows!.find((r) => r.fromRecipeId)?.fromRecipeId ?? null;
+      const fromRecipeId = rows!.find((r) => r.fromRecipeId)?.fromRecipeId ?? null; // sauces are kept apart
       change([...rows!, {
         key: rowKey({ foodId: s.id, fromRecipeId }), foodId: s.id, fromRecipeId,
         unit: defaultUnit(unitsFor(s.id), grams).id,
@@ -132,14 +183,24 @@ export default function EditDish({
     setSearch("");
   }
 
-  const items = (p: number) =>
-    (rows ?? [])
-      .filter((r) => round2(r.grams[p]) > 0)
-      .map((r) => ({ food_id: r.foodId, grams: Math.min(10000, round2(r.grams[p])), from_recipe_id: r.fromRecipeId, part_mode: r.modes[p] }));
+  const items = (p: number) => [
+    ...(rows ?? []).map((r) => ({ food_id: r.foodId, grams: r.grams[p], from_recipe_id: r.fromRecipeId, part_mode: r.modes[p] })),
+    ...sauceRows.flatMap((s) => {
+      const contents = byKey.get(`r:${s.recipeId}`)!.sauce!;
+      return (s.kept[p] ?? sauceAmounts(contents, s.tbsp[p])).map((i) => ({
+        food_id: i.foodId, grams: i.grams, from_recipe_id: s.recipeId as string | null, part_mode: s.modes[p],
+      }));
+    }),
+  ]
+    .filter((i) => round2(i.grams) > 0)
+    .map((i) => ({ ...i, grams: Math.min(10000, round2(i.grams)) }));
 
   async function save() {
     if (!rows) return;
-    if (rows.some((r) => r.typing.some((t, p) => t != null && typedGrams(t, unitsFor(r.foodId).find((u) => u.id === r.unit)!) == null))) {
+    if (
+      rows.some((r) => r.typing.some((t) => t != null && typedGrams(t, unitsFor(r.foodId).find((u) => u.id === r.unit)!) == null)) ||
+      sauceRows.some((s) => s.typing.some((t) => t != null && typedGrams(t, TBSP) == null))
+    ) {
       return setError("One of the amounts isn't a number.");
     }
     const emptied = plates.filter((_, p) => items(p).length === 0);
@@ -241,6 +302,51 @@ export default function EditDish({
               );
             })}
           </ul>
+
+          {sauceRows.map((s) => {
+            const name = byKey.get(`r:${s.recipeId}`)?.name ?? "Sauce";
+            return (
+              <div key={s.recipeId} className="rounded-lg bg-white p-2">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-medium">{name} <span className="text-xs font-normal text-stone-500">· tbsp</span></span>
+                  <button type="button" className="shrink-0 text-xs text-red-700 underline"
+                    onClick={() => changeSauces(sauceRows.filter((x) => x.recipeId !== s.recipeId))}>Remove</button>
+                </div>
+                {plates.map((plate, p) => (
+                  <div key={plate.member.id} className="mt-1 flex items-center gap-2">
+                    <span className="w-16 truncate">{plate.member.name}</span>
+                    <button type="button" aria-label={`Less ${name} for ${plate.member.name}`} className="h-9 w-9 rounded-lg border border-stone-300 bg-white text-lg"
+                      onClick={() => setSauceCell(s.recipeId, p, stepGrams(s.tbsp[p], TBSP, -1), null)}>−</button>
+                    <input className="h-9 w-20 rounded-lg border border-stone-300 bg-white text-center text-base"
+                      aria-label={`${name} for ${plate.member.name}`} inputMode="text"
+                      value={s.typing[p] ?? showAmount(s.tbsp[p], TBSP)}
+                      onFocus={(e) => e.target.select()}
+                      onChange={(e) => setSauceCell(s.recipeId, p, typedGrams(e.target.value, TBSP) ?? s.tbsp[p], e.target.value)}
+                      onBlur={() => {
+                        const t = s.typing[p];
+                        if (t != null && typedGrams(t, TBSP) != null) {
+                          setSauceRows(sauceRows.map((x) => (x.recipeId === s.recipeId ? { ...x, typing: x.typing.map((v, i) => (i === p ? null : v)) } : x)));
+                        }
+                      }} />
+                    <button type="button" aria-label={`More ${name} for ${plate.member.name}`} className="h-9 w-9 rounded-lg border border-stone-300 bg-white text-lg"
+                      onClick={() => setSauceCell(s.recipeId, p, stepGrams(s.tbsp[p], TBSP, 1), null)}>+</button>
+                  </div>
+                ))}
+              </div>
+            );
+          })}
+
+          {sauceSources.some((s) => !s.archived) ? (
+            <select className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2" value="" aria-label="Add a sauce"
+              onChange={(e) => addSauce(e.target.value)}>
+              <option value="">Add a sauce…</option>
+              {sauceSources.filter((s) => !s.archived && !sauceRows.some((x) => x.recipeId === s.id)).map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          ) : (
+            <p className="text-xs text-stone-500">No sauces ready yet. <Link className="underline" href="/cookbook?tab=sauces">Add one in Cookbook</Link> with its tablespoons.</p>
+          )}
 
           <div>
             <input className={ui.input} placeholder="Add an ingredient…" value={search} onChange={(e) => setSearch(e.target.value)} />

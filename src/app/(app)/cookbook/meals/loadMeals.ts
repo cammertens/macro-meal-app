@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import { PICK_PROTEIN_TAG } from "@/lib/protein";
+import { SAUCE_TAG, sauceReady } from "@/lib/sauce";
 import type { MealMember, MealSource, SavedMeal } from "./types";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -17,7 +18,7 @@ export async function loadMealData(): Promise<{
     supabase.from("saved_meals").select("id, name, cook_style, no_cook, tags, archived").order("name"),
     supabase.from("saved_meal_parts").select("saved_meal_id, recipe_id, food_id, servings, quantity_grams, display_amount, display_unit, mode, is_count, position").order("position"),
     supabase.from("saved_meal_portions").select("saved_meal_id, member_id, multiplier"),
-    supabase.from("recipes").select("id, title, serving_label, archived, tags").order("title"),
+    supabase.from("recipes").select("id, title, serving_label, archived, tags, base_servings, recipe_ingredients(food_id, amount_grams, position)").order("title"),
     supabase.from("recipe_nutrition").select("recipe_id, serving_kcal, serving_protein_g, serving_fat_g, serving_carbs_g"),
     supabase.from("foods").select("id, name, brand, measure, kcal_per_100g, protein_per_100g, fat_per_100g, carbs_per_100g, archived").order("name"),
     supabase.from("food_portions").select("food_id, label, grams, is_default").order("grams"),
@@ -46,6 +47,15 @@ export async function loadMealData(): Promise<{
         },
         measure: "g", portions: [], servingLabel: r.serving_label,
         pickProtein: (r.tags ?? []).includes(PICK_PROTEIN_TAG),
+        sauceTag: (r.tags ?? []).includes(SAUCE_TAG),
+        sauce: sauceReady(r.tags ?? [], r.serving_label)
+          ? {
+              baseServings: Number(r.base_servings),
+              ingredients: [...((r.recipe_ingredients ?? []) as Row[])]
+                .sort((a, b) => a.position - b.position)
+                .map((i) => ({ foodId: i.food_id, grams: Number(i.amount_grams) })),
+            }
+          : undefined,
       };
     }),
     ...((foods.data ?? []) as Row[]).map((f): MealSource => ({

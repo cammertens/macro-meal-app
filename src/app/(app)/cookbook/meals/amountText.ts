@@ -6,6 +6,7 @@ import type { MealSource, SavedPart } from "./types";
 export function partText(part: SavedPart, source: MealSource, factor: number, system: UnitSystem): string {
   if (source.kind === "recipe") {
     const n = part.amount * factor;
+    if (source.sauce) return `${formatAmount(n)} tbsp`;
     const label = source.servingLabel || "serving";
     return label === "serving" ? `${formatAmount(n)} serving${n === 1 ? "" : "s"}` : amountText(n, label);
   }

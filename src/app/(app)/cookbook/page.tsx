@@ -6,26 +6,28 @@ import FoodList, { type FoodListItem } from "./FoodList";
 import MealList from "./meals/MealList";
 import { loadMealData } from "./meals/loadMeals";
 
+import { SAUCE_TAG } from "@/lib/sauce";
+
 // Cookbook: Recipes (phase 2b) and Foods (the ingredients everything is built from).
 export default async function CookbookPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const { tab } = await searchParams;
-  const active = tab === "foods" || tab === "meals" ? tab : "recipes";
+  const active = tab === "foods" || tab === "meals" || tab === "sauces" ? tab : "recipes";
 
   return (
     <section className="space-y-4">
       <h1 className="text-2xl font-bold">Cookbook</h1>
-      <nav className="grid grid-cols-3 gap-2 rounded-lg bg-stone-200 p-1">
-        {(["recipes", "meals", "foods"] as const).map((t) => (
+      <nav className="grid grid-cols-4 gap-1 rounded-lg bg-stone-200 p-1">
+        {(["recipes", "meals", "sauces", "foods"] as const).map((t) => (
           <Link
             key={t}
             href={`/cookbook?tab=${t}`}
             className={`rounded-md py-2 text-center text-sm font-semibold ${active === t ? "bg-white shadow-sm" : "text-stone-600"}`}
           >
-            {t === "recipes" ? "Recipes" : t === "meals" ? "Meals" : "Foods"}
+            {t[0].toUpperCase() + t.slice(1)}
           </Link>
         ))}
       </nav>
-      {active === "foods" ? <Foods /> : active === "meals" ? <Meals /> : <Recipes />}
+      {active === "foods" ? <Foods /> : active === "meals" ? <Meals /> : <Recipes key={active} sauces={active === "sauces"} />}
     </section>
   );
 }
@@ -35,7 +37,7 @@ async function Meals() {
   return <MealList meals={meals} sources={sources} members={members} />;
 }
 
-async function Recipes() {
+async function Recipes({ sauces }: { sauces: boolean }) {
   const supabase = await createClient();
   const { member } = await getCurrentMember();
   const [{ data: recipes }, { data: nutrition }, { data: favs }] = await Promise.all([
@@ -49,7 +51,7 @@ async function Recipes() {
   const nut = new Map<string, Nut>(((nutrition ?? []) as Nut[]).map((n) => [n.recipe_id, n]));
   const favSet = new Set<string>(((favs ?? []) as { recipe_id: string }[]).map((f) => f.recipe_id));
 
-  const items: RecipeListItem[] = (recipes ?? []).map((r) => {
+  const items: RecipeListItem[] = (recipes ?? []).filter((r) => (r.tags ?? []).includes(SAUCE_TAG) === sauces).map((r) => {
     const n = nut.get(r.id);
     return {
       id: r.id,
@@ -71,16 +73,18 @@ async function Recipes() {
   });
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-2">
-        <Link href="/cookbook/recipes/import" className="rounded-lg bg-brand-soft px-3 py-2 text-center text-sm font-semibold text-brand">
-          Import from a link or text
-        </Link>
-        {/* One-time import of the saved-meals sheet; remove with /cookbook/import. */}
-        <Link href="/cookbook/import" className="rounded-lg bg-brand-soft px-3 py-2 text-center text-sm font-semibold text-brand">
-          Import from my sheet
-        </Link>
-      </div>
-      <RecipeList recipes={items} memberId={member?.id ?? null} householdId={member?.household_id ?? null} />
+      {!sauces && (
+        <div className="grid grid-cols-2 gap-2">
+          <Link href="/cookbook/recipes/import" className="rounded-lg bg-brand-soft px-3 py-2 text-center text-sm font-semibold text-brand">
+            Import from a link or text
+          </Link>
+          {/* One-time import of the saved-meals sheet; remove with /cookbook/import. */}
+          <Link href="/cookbook/import" className="rounded-lg bg-brand-soft px-3 py-2 text-center text-sm font-semibold text-brand">
+            Import from my sheet
+          </Link>
+        </div>
+      )}
+      <RecipeList recipes={items} sauces={sauces} memberId={member?.id ?? null} householdId={member?.household_id ?? null} />
     </div>
   );
 }

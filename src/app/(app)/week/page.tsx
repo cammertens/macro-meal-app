@@ -2,7 +2,8 @@ import { createClient, getCurrentMember } from "@/lib/supabase/server";
 import { loadMealData } from "../cookbook/meals/loadMeals";
 import WeekPlanner from "./WeekPlanner";
 
-export default async function WeekPage() {
+export default async function WeekPage({ searchParams }: { searchParams: Promise<{ add?: string }> }) {
+  const { add } = await searchParams;
   const supabase = await createClient();
   const { member } = await getCurrentMember();
   const [data, slots, household] = await Promise.all([
@@ -14,6 +15,7 @@ export default async function WeekPage() {
   return (
     <WeekPlanner
       {...data}
+      addRecipeId={add ?? null}
       slots={(slots.data ?? []) as { id: string; name: string }[]}
       weekStartDay={Number(household.data?.week_start_day ?? 0)}
       householdId={member?.household_id ?? ""}

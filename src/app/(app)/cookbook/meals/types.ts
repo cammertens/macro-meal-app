@@ -1,3 +1,4 @@
+import type { SauceContents } from "@/lib/sauce";
 import type { Measure, Portion } from "@/lib/units";
 import type { Macros } from "@/lib/recipes";
 import type { DayTargets, PartMode } from "@/lib/meals";
@@ -14,6 +15,8 @@ export interface MealSource {
   portions: Portion[]; // foods, default serving first
   servingLabel: string; // recipes
   pickProtein?: boolean; // a base: the protein is chosen when it is planned
+  sauce?: SauceContents; // a sauce measured in tbsp: one serving is 1 tbsp
+  sauceTag?: boolean; // any sauce: never suggested as a meal
 }
 
 export interface MealMember {

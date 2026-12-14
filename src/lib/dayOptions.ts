@@ -25,7 +25,7 @@ export function dayOptions(meals: SavedMeal[], sources: MealSource[]): DayOption
   const live = sources.filter((s) => !s.archived && s.per1.kcal > 0);
   return [
     ...meals.filter((m) => !m.archived).map((m) => ({ key: `m:${m.id}`, name: m.name, per: plateMacros(partsOf(m, byKey), 1) })),
-    ...live.filter((s) => s.kind === "recipe" && !s.pickProtein).map((s) => ({ key: s.key, name: s.name, per: s.per1 })),
+    ...live.filter((s) => s.kind === "recipe" && !s.pickProtein && !s.sauceTag).map((s) => ({ key: s.key, name: s.name, per: s.per1 })),
     ...live.filter((s) => s.kind === "food").map((s) => ({ key: s.key, name: s.name, per: scale(s.per1, usualGrams(s)) })),
   ].slice(0, 250);
 }

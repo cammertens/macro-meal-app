@@ -74,7 +74,9 @@ export default async function RecipePage({ params }: { params: Promise<{ recipeI
 
   return (
     <section className="space-y-4">
-      <Link href="/cookbook?tab=recipes" className="text-sm text-brand">‹ Recipes</Link>
+      <Link href={`/cookbook?tab=${recipe.tags.includes("sauce") ? "sauces" : "recipes"}`} className="text-sm text-brand">
+        ‹ {recipe.tags.includes("sauce") ? "Sauces" : "Recipes"}
+      </Link>
       <RecipeView
         recipe={recipe}
         memberId={member.id}

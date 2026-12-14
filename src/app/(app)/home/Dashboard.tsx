@@ -100,21 +100,22 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   const todays = mine.filter((e) => e.plan_date === today);
   const total = totalOf(todays, per1);
   const confirmed = totalOf(todays.filter((e) => e.eaten_at), per1);
-  const titleOf = (g: Entry[]) => dishTitle(g, (id) => meals.find((m) => m.id === id)?.name, (key) => byKey.get(key)?.name);
+  const sauces = new Set([...byKey.values()].filter((s) => s.sauce).map((s) => s.id));
+  const titleOf = (g: Entry[]) => dishTitle(g, (id) => meals.find((m) => m.id === id)?.name, (key) => byKey.get(key)?.name, sauces);
   const amountText = (g: Entry[]) => {
     if (g[0].saved_meal_id && g[0].portion != null) return `${formatAmount(Number(g[0].portion))}× portion`;
-    if (g[0].recipe_id) return `${formatAmount(Number(g[0].servings))} serving`;
+    if (g[0].recipe_id) return `${formatAmount(Number(g[0].servings))} ${sauces.has(g[0].recipe_id) ? "tbsp" : "serving"}`;
     return null;
   };
 
   // Everyone's plates of this meal: today, then each following day that has it too.
   const cookDays = (g: Entry[]) => {
     const first = g[0];
-    const key = dishKey(g);
+    const key = dishKey(g, sauces);
     const days: Entry[][] = [];
     for (let i = 0; i < 7; i++) {
       const onDay = (entries ?? []).filter((e) => e.plan_date === addDays(today, i) && e.slot_id === first.slot_id);
-      const found = groupEntries(onDay).filter((other) => dishKey(other) === key).flat();
+      const found = groupEntries(onDay).filter((other) => dishKey(other, sauces) === key).flat();
       if (!found.length) break;
       days.push(found);
     }

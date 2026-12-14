@@ -105,7 +105,7 @@ export default function MealDetail({ today, days, sources, unitSystem }: {
         return (
           <div key={id} className="space-y-2">
             <p className="font-semibold">
-              {r.title} <span className="font-normal text-stone-500">· {formatAmount(servings)} serving{servings === 1 ? "" : "s"}</span>
+              {r.title} <span className="font-normal text-stone-500">· {formatAmount(servings)} {sources.find((s) => s.key === `r:${id}`)?.sauce ? "tbsp" : servings === 1 ? "serving" : "servings"}</span>
             </p>
             <ul>
               {[...r.recipe_ingredients].sort((a, b) => a.position - b.position).map((i) => row(i.food_id, Number(i.amount_grams) * scale))}

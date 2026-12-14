@@ -9,6 +9,8 @@ import { rankCandidates } from "@/lib/autoMatch";
 import { newFoodPackage } from "@/lib/packages";
 import { describeAmount } from "@/lib/planEdit";
 import type { Idea, IdeaIngredient } from "@/lib/ideas";
+import { stripNames } from "@/lib/planAi";
+import { formatAmount } from "@/lib/recipes";
 import type { ParsedUsdaFood } from "@/lib/usda";
 import type { Macros } from "@/lib/recipes";
 import type { UnitSystem } from "@/lib/units";
@@ -23,6 +25,7 @@ interface Matched {
   name: string;
   per1: Macros | null;
   foodId: string | null; // already one of ours
+  sauceId?: string; // one of our sauces; the amount is tablespoons
   usda: ParsedUsdaFood | null; // saved only if the idea is added
 }
 interface Card {
@@ -30,14 +33,23 @@ interface Card {
   lines: Matched[];
 }
 
-async function match(ing: IdeaIngredient, sources: MealSource[]): Promise<Matched> {
-  const mine = sources.filter((s) => s.kind === "food" && !s.archived && s.measure === ing.measure);
+async function match(ing: IdeaIngredient, sources: MealSource[], people: string[]): Promise<Matched> {
+  const plain = (name: string) => stripNames(name, people).trim().toLowerCase();
+  const sauce = sources.find((s) => s.sauce && !s.archived && plain(s.name) === plain(ing.name));
+  if (sauce) {
+    const amount = ing.measure === "tbsp" ? ing.amount : 2;
+    return { ing: { ...ing, amount, measure: "tbsp" }, name: sauce.name, per1: sauce.per1, foodId: null, sauceId: sauce.id, usda: null };
+  }
+  // Tablespoons only make sense for our sauces; no density is guessed.
+  if (ing.measure === "tbsp") return { ing, name: ing.name, per1: null, foodId: null, usda: null };
+  const measure = ing.measure;
+  const mine = sources.filter((s) => s.kind === "food" && !s.archived && s.measure === measure);
   const exact = mine.find((s) => s.name.toLowerCase() === ing.name.toLowerCase());
   const own = exact ?? rankCandidates(ing.name, mine)[0];
   if (own) return { ing, name: own.name, per1: own.per1, foodId: own.id, usda: null };
-  const found = await findOnUsda({ text: ing.name, amount: ing.amount, unit: ing.measure === "ml" ? "ml" : "g", name: ing.name });
+  const found = await findOnUsda({ text: ing.name, amount: ing.amount, unit: measure, name: ing.name });
   // Never guess a density: a liquid amount only goes with a food listed by volume.
-  if (!found?.per100 || found.measure !== ing.measure) return { ing, name: ing.name, per1: null, foodId: null, usda: null };
+  if (!found?.per100 || found.measure !== measure) return { ing, name: ing.name, per1: null, foodId: null, usda: null };
   const p = found.per100;
   return {
     ing, name: found.name, foodId: null, usda: found,
@@ -90,7 +102,7 @@ export default function Ideas({ date, slots, eating, planned, request, needs, so
       const found: Card[] = [];
       for (const idea of data.ideas as Idea[]) {
         const lines: Matched[] = [];
-        for (const ing of idea.ingredients) lines.push(await match(ing, sources));
+        for (const ing of idea.ingredients) lines.push(await match(ing, sources, eating.map((m) => m.name)));
         if (lines.some((l) => l.per1)) found.push({ idea, lines });
       }
       if (!found.length) throw new Error("None of the ingredients could be looked up. Try again.");
@@ -123,15 +135,25 @@ export default function Ideas({ date, slots, eating, planned, request, needs, so
     try {
       const supabase = createClient();
       const amounts = new Map<string, number>(); // two ingredients may be one food
+      const sauces = new Map<string, number>();
       for (const l of card.lines) {
+        if (l.sauceId) {
+          sauces.set(l.sauceId, (sauces.get(l.sauceId) ?? 0) + l.ing.amount);
+          continue;
+        }
         const id = l.foodId ?? (l.usda ? await saveFood(l.usda) : null);
         if (id) amounts.set(id, (amounts.get(id) ?? 0) + l.ing.amount);
       }
       const meal = await supabase.rpc("save_saved_meal", {
         p_id: null, p_name: card.idea.name, p_cook_style: "plated", p_no_cook: false, p_tags: [],
-        p_parts: [...amounts].map(([food_id, quantity_grams]) => ({
-          recipe_id: null, food_id, servings: null, quantity_grams, display_amount: null, display_unit: null, mode: "linked", is_count: false,
-        })),
+        p_parts: [
+          ...[...amounts].map(([food_id, quantity_grams]) => ({
+            recipe_id: null, food_id, servings: null, quantity_grams, display_amount: null, display_unit: null, mode: "linked", is_count: false,
+          })),
+          ...[...sauces].map(([recipe_id, servings]) => ({
+            recipe_id, food_id: null, servings, quantity_grams: null, display_amount: null, display_unit: null, mode: "linked", is_count: false,
+          })),
+        ],
         p_portions: eating.map((m) => ({ member_id: m.id, multiplier: portions[m.id] ?? 1 })),
       });
       if (meal.error) throw new Error(meal.error.message);
@@ -174,7 +196,9 @@ export default function Ideas({ date, slots, eating, planned, request, needs, so
                 <span>{l.per1 ? l.name : `${l.ing.name}: not found, left out`}</span>
                 {l.per1 && (
                   <span className="shrink-0 text-stone-600">
-                    {describeAmount(l.ing.amount, { measure: l.ing.measure, portions: [] }, unitSystem)}
+                    {l.ing.measure === "tbsp"
+                      ? `${formatAmount(l.ing.amount)} tbsp`
+                      : describeAmount(l.ing.amount, { measure: l.ing.measure, portions: [] }, unitSystem)}
                   </span>
                 )}
               </li>

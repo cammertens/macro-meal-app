@@ -8,6 +8,7 @@ import { addDays, dayName, monthDay, weekStartOf } from "@/lib/plan";
 import type { UnitSystem } from "@/lib/units";
 import { describeAmount, dishKey, dishTitle } from "@/lib/planEdit";
 import { formatAmount } from "@/lib/recipes";
+import { sauceTbsp } from "@/lib/sauce";
 import { leftText, macroText, nearestChoice, plateMacros, portionChoices } from "@/lib/meals";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
 import { balanceDates, type BalanceMeal, type BalanceSource } from "@/lib/balancePlan";
@@ -25,8 +26,9 @@ const COLUMNS =
   "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id, from_recipe_id, skipped_at, eaten_kcal, eaten_protein_g, eaten_fat_g, eaten_carbs_g";
 
 export default function WeekPlanner({
-  meals, sources, members, slots, weekStartDay, householdId, unitSystem, tolerance,
+  meals, sources, members, slots, weekStartDay, householdId, unitSystem, tolerance, addRecipeId,
 }: {
+  addRecipeId: string | null; // came from a recipe's "Add to a day"
   meals: SavedMeal[];
   sources: MealSource[];
   members: MealMember[];
@@ -41,7 +43,8 @@ export default function WeekPlanner({
   const [entries, setEntries] = useState<Entry[]>([]);
   const [daily, setDaily] = useState<DailyItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!addRecipeId);
+  const [preset, setPreset] = useState(addRecipeId);
   const [asking, setAsking] = useState(false);
   const [filling, setFilling] = useState(false);
   const [balance, setBalance] = useState<PersonBalance[] | null>(null);
@@ -94,12 +97,28 @@ export default function WeekPlanner({
     const source = byKey.get(keyOf(e));
     return source ? [{ amount: Number(e.recipe_id ? e.servings : e.quantity_grams), per1: source.per1, mode: "own" as const }] : [];
   };
+  const sauces = new Set(sources.filter((s) => s.sauce).map((s) => s.id));
+  const sauceOf = (e: Entry) => (e.from_recipe_id && sauces.has(e.from_recipe_id) ? byKey.get(`r:${e.from_recipe_id}`) : undefined);
+  // A sauce added to a dish reads as one line, not as its ingredients.
+  const sauceLines = (g: Entry[]) =>
+    [...new Set(g.flatMap((e) => (sauceOf(e) ? [e.from_recipe_id!] : [])))].map((id) => {
+      const source = byKey.get(`r:${id}`)!;
+      const items = g.filter((e) => e.from_recipe_id === id).map((e) => ({ foodId: e.food_id!, grams: Number(e.quantity_grams) }));
+      return { id, text: `${formatAmount(sauceTbsp(items, source.sauce!))} tbsp · ${source.name}` };
+    });
   const amountOf = (e: Entry) => {
     if (e.recipe_id) {
       const n = Number(e.servings);
+      if (sauces.has(e.recipe_id)) return `${formatAmount(n)} tbsp`;
       return `${formatAmount(n)} serving${n === 1 ? "" : "s"}`;
     }
     return describeAmount(Number(e.quantity_grams), byKey.get(keyOf(e)) ?? { measure: "g", portions: [] }, unitSystem);
+  };
+
+  const clearPreset = () => {
+    if (!preset) return;
+    setPreset(null);
+    window.history.replaceState(null, "", "/week"); // so a reload doesn't reopen it
   };
 
   async function run(action: () => PromiseLike<{ error: { message: string } | null }>) {
@@ -129,9 +148,9 @@ export default function WeekPlanner({
   };
   const openDish = (group: Entry[]) => {
     const { slot_id } = group[0];
-    const key = dishKey(group);
+    const key = dishKey(group, sauces);
     const match = (d: string, memberId: string) =>
-      groupsIn(d, memberId, slot_id).find((g) => dishKey(g) === key && stateOf(g) === "planned");
+      groupsIn(d, memberId, slot_id).find((g) => dishKey(g, sauces) === key && stateOf(g) === "planned");
     const plates = members.flatMap((member): DishPlate[] => {
       const mine = member.id === group[0].member_id ? group : match(date, member.id);
       if (!mine) return [];
@@ -206,7 +225,7 @@ export default function WeekPlanner({
         {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((d) => {
           const planned = entries.some((e) => e.plan_date === d && e.slot_id === dinner?.id);
           return (
-            <button key={d} type="button" onClick={() => { setDate(d); setEditing(null); setAdding(false); setMsg(null); setBalance(null); }}
+            <button key={d} type="button" onClick={() => { setDate(d); setEditing(null); setAdding(!!preset); setMsg(null); setBalance(null); }}
               className={`rounded-lg py-2 text-center text-xs ${d === date ? "bg-brand text-white" : "bg-white"} ${d === today ? "font-bold" : ""}`}>
               <span className="block">{dayName(d)}</span>
               <span className="block text-base">{Number(d.slice(8))}</span>
@@ -224,8 +243,9 @@ export default function WeekPlanner({
         <AddPanel
           date={date} today={today} meals={meals} sources={sources} members={members} slots={slots}
           entries={entries.filter((e) => e.plan_date >= date)} householdId={householdId} unitSystem={unitSystem}
-          onClose={() => setAdding(false)}
-          onDone={async (m) => { setAdding(false); setMsg(m); await load(); }}
+          presetKey={preset ? `r:${preset}` : null}
+          onClose={() => { setAdding(false); clearPreset(); }}
+          onDone={async (m) => { setAdding(false); clearPreset(); setMsg(m); await load(); }}
         />
       ) : (
         <button type="button" className={`${ui.button} w-full`} onClick={() => { setAdding(true); setMsg(null); setBalance(null); }}>
@@ -295,7 +315,7 @@ export default function WeekPlanner({
                     {[...groups.values()].map((g) => {
                       const first = g[0];
                       const meal = meals.find((m) => m.id === first.saved_meal_id);
-                      const title = dishTitle(g, mealName, (key) => byKey.get(key)?.name);
+                      const title = dishTitle(g, mealName, (key) => byKey.get(key)?.name, sauces);
                       const editKey = `${person.id}|${first.group_id ?? first.id}`;
                       const countPart = meal?.parts.find((p) => p.isCount);
                       const choices = portionChoices(countPart?.displayAmount ?? null);
@@ -312,9 +332,10 @@ export default function WeekPlanner({
                           </div>
                           <p className="text-xs text-stone-500">{stateOf(g) === "skipped" ? "Skipped: not counted" : macroText(totalOf(g, per1))}</p>
                           <ul className="text-xs text-stone-500">
-                            {g.map((e) => (
+                            {g.filter((e) => !sauceOf(e)).map((e) => (
                               <li key={e.id}>{amountOf(e)}{g.length > 1 || meal || e.from_recipe_id ? ` · ${byKey.get(keyOf(e))?.name ?? "Unknown"}` : ""}</li>
                             ))}
+                            {sauceLines(g).map((l) => <li key={l.id}>{l.text}</li>)}
                           </ul>
                           {stateOf(g) === "planned" && editing !== editKey && (
                             <button type="button" className="mt-1 rounded-lg border border-brand px-3 py-1 text-xs font-semibold text-brand"

@@ -3,9 +3,10 @@ import { createClient } from "@/lib/supabase/server";
 import { requireMember, UsdaError } from "@/lib/usdaServer";
 import { askGemini } from "@/lib/gemini";
 import { buildIdeaPrompt, parseIdeaReply } from "@/lib/ideas";
+import { SAUCE_TAG } from "@/lib/sauce";
 
 // POST { slot, request, needs[] } -> three dish ideas for review. Sends the
-// wishes and the household's food names; no people's names or body data.
+// wishes and the household's food and sauce names; no people's names or body data.
 const fail = (error: string, status: number) => NextResponse.json({ error }, { status });
 
 export async function POST(req: NextRequest) {
@@ -18,15 +19,17 @@ export async function POST(req: NextRequest) {
       .filter((n: unknown): n is string => typeof n === "string" && ["high in protein", "very low in fat", "light"].includes(n));
 
     const supabase = await createClient();
-    const [foods, members] = await Promise.all([
+    const [foods, sauces, members] = await Promise.all([
       supabase.from("foods").select("name").eq("archived", false).order("updated_at", { ascending: false }).limit(80),
+      supabase.from("recipes").select("title").eq("archived", false).contains("tags", [SAUCE_TAG]).limit(20),
       supabase.from("members").select("display_name"),
     ]);
-    if (foods.error || members.error) return fail("Couldn't load your foods.", 500);
+    if (foods.error || sauces.error || members.error) return fail("Couldn't load your foods.", 500);
 
     const reply = await askGemini(buildIdeaPrompt({
       slot, request, needs,
       have: (foods.data as { name: string }[]).map((f) => f.name),
+      sauces: (sauces.data as { title: string }[]).map((s) => s.title),
       names: (members.data as { display_name: string }[]).map((m) => m.display_name),
     }));
     const ideas = parseIdeaReply(reply);

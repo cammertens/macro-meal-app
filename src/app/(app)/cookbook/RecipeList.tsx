@@ -23,12 +23,16 @@ export default function RecipeList({
   recipes,
   memberId,
   householdId,
+  sauces = false,
 }: {
+  sauces?: boolean;
   recipes: RecipeListItem[];
   memberId: string | null;
   householdId: string | null;
 }) {
   const [items, setItems] = useState(recipes);
+  // The Sauces tab keeps its own filters, so dinner filters don't hide sauces.
+  const filterKey = sauces ? `${FILTER_KEY}:sauces` : FILTER_KEY;
   const [q, setQ] = useState("");
   const [proteins, setProteins] = useState<string[]>([]);
   const [cuisine, setCuisine] = useState<string | null>(null);
@@ -43,7 +47,7 @@ export default function RecipeList({
   // Remember sort + filters on this device (nice-to-have; ignore if storage is blocked).
   useEffect(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "null");
+      const saved = JSON.parse(localStorage.getItem(filterKey) ?? "null");
       if (saved) {
         if (SORTS.some((s) => s.key === saved.sort)) setSort(saved.sort);
         if (Array.isArray(saved.proteins)) setProteins(saved.proteins);
@@ -52,12 +56,12 @@ export default function RecipeList({
         if (saved.favoritesOnly === true) setFavoritesOnly(true);
       }
     } catch {}
-  }, []);
+  }, [filterKey]);
   useEffect(() => {
     try {
-      localStorage.setItem(FILTER_KEY, JSON.stringify({ sort, proteins, cuisine, tag, favoritesOnly }));
+      localStorage.setItem(filterKey, JSON.stringify({ sort, proteins, cuisine, tag, favoritesOnly }));
     } catch {}
-  }, [sort, proteins, cuisine, tag, favoritesOnly]);
+  }, [filterKey, sort, proteins, cuisine, tag, favoritesOnly]);
 
   // Only offer filters that some recipe actually uses.
   const visible = items.filter((r) => showHidden || !r.archived);
@@ -89,8 +93,8 @@ export default function RecipeList({
   return (
     <div className="space-y-3">
       <div className="flex gap-2">
-        <input className={`${ui.input} mt-0`} placeholder="Search recipes" value={q} onChange={(e) => setQ(e.target.value)} />
-        <Link href="/cookbook/recipes/new" className={`${ui.button} shrink-0 whitespace-nowrap`}>+ Add</Link>
+        <input className={`${ui.input} mt-0`} placeholder={sauces ? "Search sauces" : "Search recipes"} value={q} onChange={(e) => setQ(e.target.value)} />
+        <Link href={sauces ? "/cookbook/recipes/new?sauce=1" : "/cookbook/recipes/new"} className={`${ui.button} shrink-0 whitespace-nowrap`}>+ Add</Link>
       </div>
 
       {items.length > 0 && (
@@ -162,8 +166,9 @@ export default function RecipeList({
 
       {items.length === 0 ? (
         <div className={`${ui.card} text-sm text-stone-600`}>
-          No recipes yet. Tap <strong>+ Add</strong> to build one from your{" "}
+          {sauces ? "No sauces yet." : "No recipes yet."} Tap <strong>+ Add</strong> to build one from your{" "}
           <Link className="text-brand underline" href="/cookbook?tab=foods">Foods</Link>.
+          {sauces && " Already saved one as a recipe? Open it, tap Edit and tick \"This is a sauce or dressing\"."}
         </div>
       ) : (
         <ul className={`${ui.card} divide-y divide-stone-100 py-1`}>

@@ -46,7 +46,7 @@ export default function BalancePanel({
         : `${c.label}: ${formatAmount(c.from)}× → ${formatAmount(c.to)}×`;
     }
     const measure = sources.find((s) => s.key === c.sourceKey)?.measure ?? "g";
-    const show = (n: number) => (c.isRecipe ? `${formatAmount(n)} serving${n === 1 ? "" : "s"}` : formatQuantity(n, measure, unitSystem));
+    const show = (n: number) => (c.isRecipe ? (sources.find((s) => s.key === c.sourceKey)?.sauce ? `${formatAmount(n)} tbsp` : `${formatAmount(n)} serving${n === 1 ? "" : "s"}`) : formatQuantity(n, measure, unitSystem));
     return `${c.label}: ${show(c.from)} → ${show(c.to)}`;
   };
 
