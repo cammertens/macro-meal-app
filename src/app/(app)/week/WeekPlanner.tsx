@@ -251,7 +251,7 @@ export default function WeekPlanner({
       )}
       {filling && !adding && !asking && !loading && date >= today && (
         <DayFiller key={date} date={date} meals={meals} sources={sources} members={members} slots={slots} entries={entries}
-          unitSystem={unitSystem} tolerance={tolerance} onClose={() => setFilling(false)}
+          householdId={householdId} unitSystem={unitSystem} tolerance={tolerance} onClose={() => setFilling(false)}
           onDone={async (m) => { setFilling(false); setMsg(m); await load(); }} />
       )}
 

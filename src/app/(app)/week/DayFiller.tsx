@@ -10,18 +10,20 @@ import { formatQuantity, type UnitSystem } from "@/lib/units";
 import { totalOf } from "@/lib/tracking";
 import { fitDay, needsOf, type DayPick, type Offer } from "@/lib/dayPlan";
 import { dayOptions, offerFor } from "@/lib/dayOptions";
+import Ideas from "./Ideas";
 import type { Targets, Tolerance } from "@/lib/solver";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
 import type { Entry, Slot } from "./types";
 
 /** Fill a day's empty meal times. The AI names the food; code sets each person's amounts. */
-export default function DayFiller({ date, meals, sources, members, slots, entries, unitSystem, tolerance, onClose, onDone }: {
+export default function DayFiller({ date, meals, sources, members, slots, entries, householdId, unitSystem, tolerance, onClose, onDone }: {
   date: string;
   meals: SavedMeal[];
   sources: MealSource[];
   members: MealMember[];
   slots: Slot[];
   entries: Entry[];
+  householdId: string;
   unitSystem: UnitSystem;
   tolerance: Tolerance;
   onClose: () => void;
@@ -65,6 +67,21 @@ export default function DayFiller({ date, meals, sources, members, slots, entrie
     return { member, offers, ...fitDay(planned(member.id), offers, targetsOf(member), tolerance) };
   });
 
+  // Hint for the AI, from whoever has the most still to eat.
+  const needsNow = () => {
+    const left = eating.flatMap((m) => {
+      const t = targetsOf(m);
+      if (!t) return [];
+      const have = planned(m.id);
+      return [{
+        kcal: t.kcal - have.kcal,
+        protein: t.protein === undefined ? undefined : t.protein - have.protein,
+        fat: t.fat === undefined ? undefined : t.fat - have.fat,
+      }];
+    }).sort((a, b) => b.kcal - a.kcal)[0];
+    return left ? needsOf(left) : [];
+  };
+
   const amountText = (key: string, amount: number) => {
     if (key.startsWith("m:")) {
       const base = meals.find((m) => `m:${m.id}` === key)?.parts.find((p) => p.isCount)?.displayAmount;
@@ -78,17 +95,6 @@ export default function DayFiller({ date, meals, sources, members, slots, entrie
     setBusy(true);
     setError(null);
     setPicks(null);
-    // Hint for the AI, from whoever has the most still to eat.
-    const left = eating.flatMap((m) => {
-      const t = targetsOf(m);
-      if (!t) return [];
-      const have = planned(m.id);
-      return [{
-        kcal: t.kcal - have.kcal,
-        protein: t.protein === undefined ? undefined : t.protein - have.protein,
-        fat: t.fat === undefined ? undefined : t.fat - have.fat,
-      }];
-    }).sort((a, b) => b.kcal - a.kcal)[0];
     try {
       const res = await fetch("/api/day-suggest", {
         method: "POST",
@@ -98,7 +104,7 @@ export default function DayFiller({ date, meals, sources, members, slots, entrie
           slots: filling.map((s) => s.name),
           planned: [...new Set(dayEntries.map((e) =>
             meals.find((m) => m.id === e.saved_meal_id)?.name ?? byKey.get(e.recipe_id ? `r:${e.recipe_id}` : `f:${e.food_id}`)?.name ?? ""))].filter(Boolean),
-          needs: left ? needsOf(left) : [],
+          needs: needsNow(),
         }),
       });
       const data = await res.json();
@@ -226,6 +232,9 @@ export default function DayFiller({ date, meals, sources, members, slots, entrie
           {picks.length > 0 && <button type="button" className={`${ui.button} w-full`} disabled={busy} onClick={save}>Add this to the day</button>}
         </div>
       )}
+
+      <Ideas date={date} slots={filling} eating={eating} planned={planned} request={request} needs={needsNow()}
+        sources={sources} householdId={householdId} unitSystem={unitSystem} onDone={onDone} />
     </div>
   );
 }
