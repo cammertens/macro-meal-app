@@ -3,15 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ui } from "@/lib/forms";
-import { NEW_RECIPE_DRAFT_KEY, buildDraft } from "@/lib/importDraft";
 import { SEED_FOODS, SEED_RECIPES } from "@/data/savedMeals";
 import FoodMatcher, { type MyFood } from "../FoodMatcher";
 
 export type { MyFood };
 
 const MAP_KEY = "macro:import-food-map";
-const IMPORTABLE = SEED_RECIPES.filter((r) => r.servings > 1);
-const newId = () => Math.random().toString(36).slice(2, 10);
+// The recipe review screen (link / paste import) restores its work from this key.
+const REVIEW_KEY = "macro:recipe-import";
 
 export default function ImportSavedMeals({
   householdId,
@@ -23,14 +22,14 @@ export default function ImportSavedMeals({
   savedTitles: string[];
 }) {
   const router = useRouter();
+  const [q, setQ] = useState("");
   const [map, setMap] = useState<Record<string, string>>({});
   const [loaded, setLoaded] = useState(false);
-  const [tab, setTab] = useState<"foods" | "recipes">("foods");
+  const [tab, setTab] = useState<"recipes" | "foods">("recipes");
   const [open, setOpen] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
 
   const foodById = useMemo(() => new Map(myFoods.map((f) => [f.id, f])), [myFoods]);
-  const portionsByFood = useMemo(() => new Map(myFoods.map((f) => [f.id, f.portions])), [myFoods]);
 
   // Matches live on this phone. Drop any that point at a food that no longer exists.
   useEffect(() => {
@@ -64,27 +63,38 @@ export default function ImportSavedMeals({
   const matchedCount = usage.filter(([k]) => map[k]).length;
 
   const saved = new Set(savedTitles);
-  // Only the true batch recipes for now. Plate dishes (tacos, burgers, bowls…)
-  // come in as Saved meals, where each person's amounts are worked out from targets.
-  const recipeRows = IMPORTABLE.map((r) => {
-    const keys = [...new Set(r.ings.map((i) => i.f))];
-    const missing = keys.filter((k) => !map[k]);
-    return { r, missing, done: saved.has(r.title.toLowerCase()) };
-  });
+  const recipeRows = SEED_RECIPES.map((r) => ({ r, done: saved.has(r.title.toLowerCase()) }));
   const doneCount = recipeRows.filter((x) => x.done).length;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
 
-  function openInEditor(i: number) {
-    const seed = IMPORTABLE[i];
-    const { draft, missingFoods } = buildDraft(seed, map, portionsByFood, newId, new Set(myFoods.filter((f) => f.measure === "ml").map((f) => f.id)));
-    if (missingFoods.length && !confirm(`${missingFoods.length} ingredient(s) aren't matched yet and will be left out. Open anyway?`)) return;
+  /** Hand one recipe to the review screen, which finds foods for just its ingredients. */
+  function review(seed: (typeof SEED_RECIPES)[number]) {
+    const state = {
+      v: 1,
+      title: seed.title,
+      servings: String(seed.servings),
+      steps: seed.steps ?? [],
+      sourceUrl: seed.url ?? null,
+      lines: seed.ings.map((i) => ({
+        text: i.text,
+        amount: i.amt,
+        unit: i.unit,
+        each: i.each,
+        name: SEED_FOODS[i.f].name,
+        check: i.check,
+        foodId: map[i.f] ?? null, // matched here earlier
+        skip: false,
+      })),
+      addingFor: null,
+    };
     try {
-      if (localStorage.getItem(NEW_RECIPE_DRAFT_KEY) && !confirm("This replaces the unsaved new recipe you started. Continue?")) return;
-      localStorage.setItem(NEW_RECIPE_DRAFT_KEY, JSON.stringify(draft));
+      if (localStorage.getItem(REVIEW_KEY) && !confirm("This replaces the import you haven't finished. Continue?")) return;
+      localStorage.setItem(REVIEW_KEY, JSON.stringify(state));
     } catch {
-      alert("Couldn't hand the recipe to the editor (storage blocked on this browser).");
+      alert("Couldn't open the recipe (storage blocked on this browser).");
       return;
     }
-    router.push("/cookbook/recipes/new");
+    router.push("/cookbook/recipes/import");
   }
 
   const chip = (active: boolean) => `rounded-md py-2 text-center text-sm font-semibold ${active ? "bg-white shadow-sm" : "text-stone-600"}`;
@@ -93,22 +103,17 @@ export default function ImportSavedMeals({
     <div className="space-y-4">
       <div className={`${ui.card} space-y-1 text-sm text-stone-600`}>
         <p>
-          <strong>1. Match foods:</strong> {matchedCount} of {usage.length} done. Tap a food, pick the right USDA result (it&apos;s saved to your
-          Foods), or pick one you already have.
-        </p>
-        <p>
-          <strong>2. Recipes:</strong> {doneCount} of {IMPORTABLE.length} batch recipes saved. Each opens in the editor filled in; check the lines marked
-          &quot;check&quot;, fill any blank amounts, then save.
+          Tap <strong>Review</strong> on a recipe. Its ingredients are matched for you: check the picks, open it in the editor, fill any
+          blank amounts and save.
         </p>
         <p className="text-xs text-stone-500">
-          Matches are remembered on this phone. Plate dishes (tacos, burgers, bowls…) arrive with Saved meals, so their foods are listed
-          here too.
+          Plate dishes are listed once per person. {doneCount} of {SEED_RECIPES.length} saved.
         </p>
       </div>
 
       <nav className="grid grid-cols-2 gap-2 rounded-lg bg-stone-200 p-1">
-        <button type="button" className={chip(tab === "foods")} onClick={() => setTab("foods")}>Foods ({matchedCount}/{usage.length})</button>
-        <button type="button" className={chip(tab === "recipes")} onClick={() => setTab("recipes")}>Recipes ({doneCount}/{IMPORTABLE.length})</button>
+        <button type="button" className={chip(tab === "recipes")} onClick={() => setTab("recipes")}>Recipes ({doneCount}/{SEED_RECIPES.length})</button>
+        <button type="button" className={chip(tab === "foods")} onClick={() => setTab("foods")}>Foods by hand ({matchedCount}/{usage.length})</button>
       </nav>
 
       <label className="flex items-center gap-2 text-sm text-stone-600">
@@ -154,35 +159,30 @@ export default function ImportSavedMeals({
               );
             })}
           {!showDone && matchedCount === usage.length && (
-            <li className={`${ui.card} text-sm text-stone-600`}>All foods matched. Head to Recipes.</li>
+            <li className={`${ui.card} text-sm text-stone-600`}>All foods matched.</li>
           )}
         </ul>
       ) : (
-        <ul className={`${ui.card} divide-y divide-stone-100 py-1`}>
-          {recipeRows
-            .map((x, i) => ({ ...x, i }))
-            .filter((x) => showDone || !x.done)
-            .map(({ r, missing, done, i }) => (
-              <li key={r.title} className="flex items-center justify-between gap-2 py-2">
-                <span className="min-w-0">
-                  <span className={`block font-medium ${done ? "text-stone-400" : ""}`}>{r.title}</span>
-                  <span className="block text-xs text-stone-500">
-                    {done
-                      ? "Saved ✓"
-                      : missing.length
-                        ? `Needs ${missing.length} food${missing.length === 1 ? "" : "s"}: ${missing.slice(0, 3).map((k) => SEED_FOODS[k].name).join(", ")}${missing.length > 3 ? "…" : ""}`
-                        : "Ready"}
+        <div className="space-y-2">
+          <input className={`${ui.input} mt-0`} placeholder="Search recipes" value={q} onChange={(e) => setQ(e.target.value)} />
+          <ul className={`${ui.card} divide-y divide-stone-100 py-1`}>
+            {recipeRows
+              .filter((x) => (showDone || !x.done) && words.every((w) => x.r.title.toLowerCase().includes(w)))
+              .map(({ r, done }) => (
+                <li key={r.title} className="flex items-center justify-between gap-2 py-2">
+                  <span className="min-w-0">
+                    <span className={`block font-medium ${done ? "text-stone-400" : ""}`}>{r.title}</span>
+                    <span className="block text-xs text-stone-500">
+                      {done ? "Saved ✓" : `${r.ings.length} ingredients · ${r.servings} serving${r.servings === 1 ? "" : "s"}`}
+                    </span>
                   </span>
-                </span>
-                {!done && (
-                  <button type="button" className={`${missing.length ? ui.ghost : ui.button} shrink-0 text-sm`} onClick={() => openInEditor(i)}>
-                    Review
-                  </button>
-                )}
-              </li>
-            ))}
-          {!showDone && doneCount === IMPORTABLE.length && <li className="py-2 text-sm text-stone-600">All recipes imported. 🎉</li>}
-        </ul>
+                  {!done && (
+                    <button type="button" className={`${ui.ghost} shrink-0 text-sm`} onClick={() => review(r)}>Review</button>
+                  )}
+                </li>
+              ))}
+          </ul>
+        </div>
       )}
     </div>
   );
