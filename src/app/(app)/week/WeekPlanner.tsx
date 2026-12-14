@@ -20,6 +20,7 @@ import EditDish, { type DishPlate } from "./EditDish";
 import AiPlanner from "./AiPlanner";
 import DayFiller from "./DayFiller";
 import BalancePanel, { type PersonBalance } from "./BalancePanel";
+import MoveDay from "./MoveDay";
 import type { DailyItem, Entry, Slot } from "./types";
 
 const COLUMNS =
@@ -49,6 +50,7 @@ export default function WeekPlanner({
   const [filling, setFilling] = useState(false);
   const [balance, setBalance] = useState<PersonBalance[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [editing, setEditing] = useState<string | null>(null); // "person|group"
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -225,7 +227,7 @@ export default function WeekPlanner({
         {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((d) => {
           const planned = entries.some((e) => e.plan_date === d && e.slot_id === dinner?.id);
           return (
-            <button key={d} type="button" onClick={() => { setDate(d); setEditing(null); setAdding(!!preset); setMsg(null); setBalance(null); }}
+            <button key={d} type="button" onClick={() => { setDate(d); setMoving(false); setEditing(null); setAdding(!!preset); setMsg(null); setBalance(null); }}
               className={`rounded-lg py-2 text-center text-xs ${d === date ? "bg-brand text-white" : "bg-white"} ${d === today ? "font-bold" : ""}`}>
               <span className="block">{dayName(d)}</span>
               <span className="block text-base">{Number(d.slice(8))}</span>
@@ -280,6 +282,18 @@ export default function WeekPlanner({
           Balance {dayName(date, "long")}
         </button>
       )}
+      {!adding && !asking && !filling && !loading && !moving && dayEntries.some((e) => !e.daily_item_id && !e.eaten_at && !e.skipped_at) && (
+        <button type="button" className={`${ui.ghost} w-full`} disabled={busy} onClick={() => { setMoving(true); setMsg(null); setBalance(null); }}>
+          Move {dayName(date, "long")}&apos;s food to another day
+        </button>
+      )}
+      {moving && !adding && !asking && !filling && !loading && (
+        <MoveDay key={date} date={date} entries={entries} members={members} slots={slots}
+          days={Array.from({ length: 14 }, (_, i) => addDays(today, i)).filter((d) => d !== date && d >= addDays(start, -6) && d <= addDays(start, 12))}
+          onClose={() => setMoving(false)}
+          onDone={async (m, to) => { setMoving(false); setMsg(m); setDate(to); await load(); }} />
+      )}
+
       {balance && (
         <BalancePanel
           people={balance} sources={sources} unitSystem={unitSystem}

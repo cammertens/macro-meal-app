@@ -525,6 +525,24 @@ select t_assert((select count(*) = 1 and bool_and(quantity_grams = 40 and from_r
 select set_planned_items(array(select id from meal_plan_entries where plan_date = date '2032-05-05'), '[]');
 select t_assert((select count(*) from meal_plan_entries where plan_date = date '2032-05-05') = 0, 'an empty list removes the dish');
 
+-- ---------- Moving planned food to another day ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, recipe_id, servings)
+select m.household_id, m.id, v.d, s.id, r.id, v.n
+  from members m, meal_slots s, recipes r, (values (date '2033-03-07', 1), (date '2033-03-09', 2)) v(d, n)
+ where m.display_name = 'Cam' and s.name = 'Dinner' and r.title = 'Part A';
+insert into t_vars select 'cam', id::text from members where display_name = 'Cam';
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_expect_error($$select move_planned('2033-03-07', '2033-03-09', null, array[(select v::uuid from t_vars where k = 'cam')], 'replace')$$, 'another household cannot move our food');
+select t_as('00000000-0000-0000-0000-00000000000a');
+select move_planned('2033-03-07', '2033-03-09', null, array[(select v::uuid from t_vars where k = 'cam')], 'swap');
+select t_assert((select servings from meal_plan_entries where plan_date = date '2033-03-09') = 1
+  and (select servings from meal_plan_entries where plan_date = date '2033-03-07') = 2, 'swap trades the two days');
+select move_planned('2033-03-09', '2033-03-07', null, array[(select v::uuid from t_vars where k = 'cam')], 'replace');
+select t_assert((select count(*) = 1 and sum(servings) = 1 from meal_plan_entries where plan_date in (date '2033-03-07', date '2033-03-09')), 'replace removes what was there');
+select t_expect_error($$select move_planned('2033-03-09', '2033-03-07', null, array[(select v::uuid from t_vars where k = 'cam')], 'swap')$$, 'an empty day has nothing to move');
+delete from meal_plan_entries where plan_date = date '2033-03-07';
+
 -- ---------- Regenerating the code locks out the old one ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 select regenerate_invite_code();
