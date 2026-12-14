@@ -22,3 +22,9 @@ test("idea replies in slightly wrong shapes are still read", () => {
     { name: "milk", amount: 30, measure: "ml" },
   ]);
 });
+
+test("what else is planned that day is sent, so its protein isn't repeated", () => {
+  const prompt = buildIdeaPrompt({ slot: "Lunch", request: "", needs: [], have: [], planned: ["Shrimp, raw"], names: [] });
+  assert.match(prompt, /Shrimp, raw.*different protein/);
+  assert.doesNotMatch(buildIdeaPrompt({ slot: "Lunch", request: "", needs: [], have: [], names: [] }), /different protein/);
+});

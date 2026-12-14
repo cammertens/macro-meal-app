@@ -15,11 +15,14 @@ export interface Idea {
   ingredients: IdeaIngredient[];
 }
 
-export function buildIdeaPrompt(args: { slot: string; request: string; needs: string[]; have: string[]; sauces?: string[]; names: string[] }): string {
+export function buildIdeaPrompt(args: { slot: string; request: string; needs: string[]; have: string[]; sauces?: string[]; planned?: string[]; names: string[] }): string {
   return [
     `Suggest 3 different, simple ${args.slot.toLowerCase()} ideas for a home cook. They do not need to be in any saved list.`,
     "Use ordinary US grocery items. Include a sensible sauce, spread or seasoning when the dish wants one.",
     args.needs.length ? `This matters: the food should be ${args.needs.join(", ")}.` : "",
+    args.planned?.length
+      ? `Already planned for other meals that day: ${JSON.stringify(args.planned.map((n) => stripNames(n, args.names)))}. Do not use any meat, fish or seafood that appears there; pick a different protein. A wish below that asks for it wins.`
+      : "",
     args.have.length ? `Foods already in the house's list (prefer these exact names when they fit): ${JSON.stringify(args.have.map((n) => stripNames(n, args.names)))}` : "",
     args.sauces?.length
       ? `House-made sauces: ${JSON.stringify(args.sauces.map((n) => stripNames(n, args.names)))}. Use one when it suits the dish: give its exact name and "tbsp" instead of grams, e.g. {"name":"...","tbsp":2}.`

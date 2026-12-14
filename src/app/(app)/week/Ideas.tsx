@@ -94,7 +94,7 @@ export default function Ideas({ date, slots, eating, planned, request, needs, so
       const res = await fetch("/api/ideas", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slot: slot.name, request, needs }),
+        body: JSON.stringify({ date, slot: slot.name, request, needs }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "The AI helper failed.");
