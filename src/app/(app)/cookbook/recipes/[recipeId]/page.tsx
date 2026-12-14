@@ -28,7 +28,7 @@ export default async function RecipePage({ params }: { params: Promise<{ recipeI
       .maybeSingle(),
     supabase.from("recipe_favorites").select("recipe_id").eq("recipe_id", recipeId).eq("member_id", member.id).maybeSingle(),
     supabase.from("households").select("unit_system").maybeSingle(),
-    supabase.from("meal_plan_entries").select("id").eq("recipe_id", recipeId).limit(1),
+    supabase.from("meal_plan_entries").select("id").or(`recipe_id.eq.${recipeId},from_recipe_id.eq.${recipeId}`).limit(1),
   ]);
   if (!r) notFound();
 

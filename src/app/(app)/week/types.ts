@@ -18,6 +18,7 @@ export interface Entry {
   part_mode: string | null;
   portion: number | string | null;
   daily_item_id: string | null;
+  from_recipe_id: string | null; // set on ingredients of an edited recipe
 }
 
 export interface DailyItem {

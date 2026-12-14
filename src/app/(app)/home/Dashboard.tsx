@@ -14,7 +14,8 @@ import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay, weekStartOf } from "@/lib/plan";
 import { formatAmount } from "@/lib/recipes";
 import { macroText } from "@/lib/meals";
-import { dayConfirmed, groupEntries, sourceKey, stateOf, stateUpdate, totalOf, type MealState, type Tracked } from "@/lib/tracking";
+import { dayConfirmed, groupEntries, stateOf, stateUpdate, totalOf, type MealState, type Tracked } from "@/lib/tracking";
+import { dishKey, dishTitle } from "@/lib/planEdit";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
 
 interface Entry extends Tracked {
@@ -23,10 +24,12 @@ interface Entry extends Tracked {
   slot_id: string;
   saved_meal_id: string | null;
   portion: number | string | null;
+  from_recipe_id: string | null;
+  part_mode: string | null;
 }
 
 const COLUMNS =
-  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, saved_meal_id, group_id, portion, eaten_at, skipped_at, eaten_kcal, eaten_protein_g, eaten_fat_g, eaten_carbs_g";
+  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, saved_meal_id, group_id, portion, from_recipe_id, part_mode, eaten_at, skipped_at, eaten_kcal, eaten_protein_g, eaten_fat_g, eaten_carbs_g";
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -97,9 +100,7 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   const todays = mine.filter((e) => e.plan_date === today);
   const total = totalOf(todays, per1);
   const confirmed = totalOf(todays.filter((e) => e.eaten_at), per1);
-  const titleOf = (g: Entry[]) =>
-    meals.find((m) => m.id === g[0].saved_meal_id)?.name ??
-    (g.length > 1 ? "Meal (since deleted)" : byKey.get(sourceKey(g[0]))?.name ?? "Unknown");
+  const titleOf = (g: Entry[]) => dishTitle(g, (id) => meals.find((m) => m.id === id)?.name, (key) => byKey.get(key)?.name);
   const amountText = (g: Entry[]) => {
     if (g[0].saved_meal_id && g[0].portion != null) return `${formatAmount(Number(g[0].portion))}× portion`;
     if (g[0].recipe_id) return `${formatAmount(Number(g[0].servings))} serving`;
@@ -109,12 +110,11 @@ export default function Dashboard({ meals, sources, members, slots, weekStartDay
   // Everyone's plates of this meal: today, then each following day that has it too.
   const cookDays = (g: Entry[]) => {
     const first = g[0];
-    const same = (e: Entry) =>
-      e.slot_id === first.slot_id &&
-      (first.saved_meal_id ? e.saved_meal_id === first.saved_meal_id : !e.saved_meal_id && sourceKey(e) === sourceKey(first));
+    const key = dishKey(g);
     const days: Entry[][] = [];
     for (let i = 0; i < 7; i++) {
-      const found = (entries ?? []).filter((e) => e.plan_date === addDays(today, i) && same(e));
+      const onDay = (entries ?? []).filter((e) => e.plan_date === addDays(today, i) && e.slot_id === first.slot_id);
+      const found = groupEntries(onDay).filter((other) => dishKey(other) === key).flat();
       if (!found.length) break;
       days.push(found);
     }

@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/client";
 import { ui } from "@/lib/forms";
 import { localDateString } from "@/lib/dates";
 import { addDays, dayName, monthDay, weekStartOf } from "@/lib/plan";
-import { formatQuantity, type UnitSystem } from "@/lib/units";
+import type { UnitSystem } from "@/lib/units";
+import { describeAmount, dishKey, dishTitle } from "@/lib/planEdit";
 import { formatAmount } from "@/lib/recipes";
 import { leftText, macroText, nearestChoice, plateMacros, portionChoices } from "@/lib/meals";
 import type { MealMember, MealSource, SavedMeal } from "../cookbook/meals/types";
@@ -14,13 +15,14 @@ import type { Tolerance } from "@/lib/solver";
 import MealChecks from "@/components/MealChecks";
 import { stateOf, stateUpdate, totalOf } from "@/lib/tracking";
 import AddPanel from "./AddPanel";
+import EditDish, { type DishPlate } from "./EditDish";
 import AiPlanner from "./AiPlanner";
 import DayFiller from "./DayFiller";
 import BalancePanel, { type PersonBalance } from "./BalancePanel";
 import type { DailyItem, Entry, Slot } from "./types";
 
 const COLUMNS =
-  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id, skipped_at, eaten_kcal, eaten_protein_g, eaten_fat_g, eaten_carbs_g";
+  "id, member_id, plan_date, slot_id, recipe_id, food_id, servings, quantity_grams, eaten_at, saved_meal_id, group_id, part_mode, portion, daily_item_id, from_recipe_id, skipped_at, eaten_kcal, eaten_protein_g, eaten_fat_g, eaten_carbs_g";
 
 export default function WeekPlanner({
   meals, sources, members, slots, weekStartDay, householdId, unitSystem, tolerance,
@@ -44,6 +46,7 @@ export default function WeekPlanner({
   const [filling, setFilling] = useState(false);
   const [balance, setBalance] = useState<PersonBalance[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null); // "person|group"
   const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -96,7 +99,7 @@ export default function WeekPlanner({
       const n = Number(e.servings);
       return `${formatAmount(n)} serving${n === 1 ? "" : "s"}`;
     }
-    return formatQuantity(Number(e.quantity_grams), byKey.get(keyOf(e))?.measure ?? "g", unitSystem);
+    return describeAmount(Number(e.quantity_grams), byKey.get(keyOf(e)) ?? { measure: "g", portions: [] }, unitSystem);
   };
 
   async function run(action: () => PromiseLike<{ error: { message: string } | null }>) {
@@ -115,6 +118,32 @@ export default function WeekPlanner({
   };
 
   const dayEntries = entries.filter((e) => e.plan_date === date);
+  const groupsIn = (d: string, memberId: string, slotId: string) => {
+    const out = new Map<string, Entry[]>();
+    for (const e of entries) {
+      if (e.plan_date === d && e.member_id === memberId && e.slot_id === slotId) {
+        out.set(e.group_id ?? e.id, [...(out.get(e.group_id ?? e.id) ?? []), e]);
+      }
+    }
+    return [...out.values()];
+  };
+  const openDish = (group: Entry[]) => {
+    const { slot_id } = group[0];
+    const key = dishKey(group);
+    const match = (d: string, memberId: string) =>
+      groupsIn(d, memberId, slot_id).find((g) => dishKey(g) === key && stateOf(g) === "planned");
+    const plates = members.flatMap((member): DishPlate[] => {
+      const mine = member.id === group[0].member_id ? group : match(date, member.id);
+      if (!mine) return [];
+      const ids = new Set(mine.map((e) => e.id));
+      return [{ member, group: mine, rest: dayEntries.filter((e) => e.member_id === member.id && !ids.has(e.id)) }];
+    });
+    const otherDays = Array.from({ length: 6 }, (_, i) => addDays(date, i + 1)).flatMap((d) => {
+      const ids = plates.map((p) => match(d, p.member.id)?.map((e) => e.id) ?? null);
+      return ids.some(Boolean) ? [{ date: d, ids }] : [];
+    });
+    return { plates, otherDays };
+  };
   const dinner = slots.find((s) => s.name === "Dinner");
 
   // Balance the selected day, plus neighbouring days (today or later) that share its dinner.
@@ -177,7 +206,7 @@ export default function WeekPlanner({
         {Array.from({ length: 7 }, (_, i) => addDays(start, i)).map((d) => {
           const planned = entries.some((e) => e.plan_date === d && e.slot_id === dinner?.id);
           return (
-            <button key={d} type="button" onClick={() => { setDate(d); setAdding(false); setMsg(null); setBalance(null); }}
+            <button key={d} type="button" onClick={() => { setDate(d); setEditing(null); setAdding(false); setMsg(null); setBalance(null); }}
               className={`rounded-lg py-2 text-center text-xs ${d === date ? "bg-brand text-white" : "bg-white"} ${d === today ? "font-bold" : ""}`}>
               <span className="block">{dayName(d)}</span>
               <span className="block text-base">{Number(d.slice(8))}</span>
@@ -266,7 +295,8 @@ export default function WeekPlanner({
                     {[...groups.values()].map((g) => {
                       const first = g[0];
                       const meal = meals.find((m) => m.id === first.saved_meal_id);
-                      const title = mealName(first.saved_meal_id) ?? (g.length > 1 ? "Meal (since deleted)" : byKey.get(keyOf(first))?.name ?? "Unknown");
+                      const title = dishTitle(g, mealName, (key) => byKey.get(key)?.name);
+                      const editKey = `${person.id}|${first.group_id ?? first.id}`;
                       const countPart = meal?.parts.find((p) => p.isCount);
                       const choices = portionChoices(countPart?.displayAmount ?? null);
                       const portion = first.portion == null ? null : Number(first.portion);
@@ -283,9 +313,20 @@ export default function WeekPlanner({
                           <p className="text-xs text-stone-500">{stateOf(g) === "skipped" ? "Skipped: not counted" : macroText(totalOf(g, per1))}</p>
                           <ul className="text-xs text-stone-500">
                             {g.map((e) => (
-                              <li key={e.id}>{amountOf(e)}{g.length > 1 || meal ? ` · ${byKey.get(keyOf(e))?.name ?? "Unknown"}` : ""}</li>
+                              <li key={e.id}>{amountOf(e)}{g.length > 1 || meal || e.from_recipe_id ? ` · ${byKey.get(keyOf(e))?.name ?? "Unknown"}` : ""}</li>
                             ))}
                           </ul>
+                          {stateOf(g) === "planned" && editing !== editKey && (
+                            <button type="button" className="mt-1 rounded-lg border border-brand px-3 py-1 text-xs font-semibold text-brand"
+                              onClick={() => { setEditing(editKey); setMsg(null); setBalance(null); }}>
+                              Change amounts
+                            </button>
+                          )}
+                          {editing === editKey && (
+                            <EditDish key={editKey} title={title} date={date} {...openDish(g)} sources={sources} unitSystem={unitSystem}
+                              onClose={() => setEditing(null)}
+                              onSaved={async (m) => { setEditing(null); setMsg(m); await load(); }} />
+                          )}
                           {date <= today && (
                             <MealChecks state={stateOf(g)} name={title} busy={busy}
                               onSet={(to) => run(() => createClient().from("meal_plan_entries")

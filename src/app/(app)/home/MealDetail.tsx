@@ -12,6 +12,7 @@ import type { MealSource } from "../cookbook/meals/types";
 
 export interface CookEntry extends Tracked {
   plan_date: string;
+  from_recipe_id: string | null;
 }
 
 interface Recipe {
@@ -36,7 +37,7 @@ export default function MealDetail({ today, days, sources, unitSystem }: {
   const [recipes, setRecipes] = useState<Recipe[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const ids = [...new Set(days.flat().map((e) => e.recipe_id).filter(Boolean))] as string[];
+  const ids = [...new Set(days.flat().map((e) => e.from_recipe_id ?? e.recipe_id).filter(Boolean))] as string[];
   const idList = ids.join(",");
   useEffect(() => {
     if (!idList) return setRecipes([]);
@@ -46,7 +47,16 @@ export default function MealDetail({ today, days, sources, unitSystem }: {
       .then(({ data, error }) => (error ? setError(error.message) : setRecipes((data ?? []) as Recipe[])));
   }, [idList]);
 
-  const list = cookList(days.slice(0, count).flat());
+  const planned = days.slice(0, count).flat();
+  // Edited recipes are shown with the planned amounts, not the recipe's own.
+  const list = cookList(planned.filter((e) => !e.from_recipe_id));
+  const edited = new Map<string, Map<string, number>>();
+  for (const e of planned) {
+    if (!e.from_recipe_id || !e.food_id || e.skipped_at) continue;
+    const foods = edited.get(e.from_recipe_id) ?? new Map<string, number>();
+    foods.set(e.food_id, (foods.get(e.food_id) ?? 0) + Number(e.quantity_grams));
+    edited.set(e.from_recipe_id, foods);
+  }
   const food = (id: string) => sources.find((s) => s.key === `f:${id}`);
   const amount = (id: string, grams: number) => {
     const f = food(id);
@@ -111,7 +121,22 @@ export default function MealDetail({ today, days, sources, unitSystem }: {
           </div>
         );
       })}
-      {list.foods.size === 0 && list.recipes.size === 0 && <p className="text-stone-500">Everyone skipped this one.</p>}
+      {[...edited].map(([id, foods]) => {
+        const r = recipes.find((x) => x.id === id);
+        return (
+          <div key={`edited-${id}`} className="space-y-2">
+            <p className="font-semibold">{r?.title ?? "Recipe"} <span className="font-normal text-stone-500">· your amounts</span></p>
+            <ul>{[...foods].map(([foodId, grams]) => row(foodId, grams))}</ul>
+            {r?.steps?.length ? (
+              <>
+                <ol className="list-decimal space-y-1 pl-5">{r.steps.map((s, n) => <li key={n}>{s}</li>)}</ol>
+                <p className="text-xs text-stone-500">Amounts written in the steps are the recipe&apos;s; use the list above.</p>
+              </>
+            ) : null}
+          </div>
+        );
+      })}
+      {list.foods.size === 0 && list.recipes.size === 0 && edited.size === 0 && <p className="text-stone-500">Everyone skipped this one.</p>}
     </div>
   );
 }

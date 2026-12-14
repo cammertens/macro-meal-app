@@ -504,6 +504,27 @@ select t_assert((select base_servings from recipes where title = 'Part B') = 4, 
 select t_assert((select count(*) from saved_meal_parts p join saved_meals m on m.id = p.saved_meal_id where m.name in ('A and B', 'A only')) = 3, 'meals combine the parts');
 select t_assert((select archived from recipes where title = 'Combo plate'), 'original is hidden, not deleted');
 
+-- ---------- Editing one planned dish ----------
+select t_as('00000000-0000-0000-0000-00000000000a');
+insert into meal_plan_entries (household_id, member_id, plan_date, slot_id, recipe_id, servings)
+select m.household_id, m.id, date '2032-05-05', s.id, r.id, 1
+  from members m, meal_slots s, recipes r where m.display_name = 'Cam' and s.name = 'Dinner' and r.title = 'Part A';
+insert into t_vars select 'editId', id::text from meal_plan_entries where plan_date = date '2032-05-05';
+insert into t_vars select 'editItems', jsonb_agg(jsonb_build_object('food_id', i.food_id, 'grams', 40, 'from_recipe_id', i.recipe_id)
+    order by i.position)::text
+  from recipe_ingredients i join recipes r on r.id = i.recipe_id where r.title = 'Part A';
+select t_as('00000000-0000-0000-0000-00000000000e');
+select t_expect_error($$select set_planned_items(array[(select v::uuid from t_vars where k = 'editId')], '[]')$$, 'another household cannot edit a planned dish');
+select t_as('00000000-0000-0000-0000-00000000000a');
+select t_expect_error($$select set_planned_items(array[(select v::uuid from t_vars where k = 'editId')],
+  jsonb_build_array(jsonb_build_object('food_id', (select v from t_vars where k = 'eveFood'), 'grams', 10)))$$, 'cannot add another household''s food');
+select t_assert((select count(*) from meal_plan_entries where plan_date = date '2032-05-05' and recipe_id is not null) = 1, 'a failed edit changes nothing');
+select set_planned_items(array[(select v::uuid from t_vars where k = 'editId')], (select v::jsonb from t_vars where k = 'editItems'));
+select t_assert((select count(*) = 1 and bool_and(quantity_grams = 40 and from_recipe_id is not null and recipe_id is null)
+  from meal_plan_entries where plan_date = date '2032-05-05'), 'recipe became editable food rows');
+select set_planned_items(array(select id from meal_plan_entries where plan_date = date '2032-05-05'), '[]');
+select t_assert((select count(*) from meal_plan_entries where plan_date = date '2032-05-05') = 0, 'an empty list removes the dish');
+
 -- ---------- Regenerating the code locks out the old one ----------
 select t_as('00000000-0000-0000-0000-00000000000a');
 select regenerate_invite_code();
