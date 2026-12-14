@@ -272,3 +272,21 @@ export function parseUsdaSearch(json: unknown): UsdaSearchHit[] {
   }
   return hits;
 }
+
+/** Packaged results: drop repeats of the same product, then most words matched first. */
+export function tidyHits(hits: UsdaSearchHit[], q: string): UsdaSearchHit[] {
+  const words = q.toLowerCase().split(/[^a-z0-9%]+/).filter(Boolean);
+  const matched = (h: UsdaSearchHit) => {
+    const text = `${h.name} ${h.brand ?? ""}`.toLowerCase();
+    return words.filter((w) => text.includes(w)).length;
+  };
+  const seen = new Set<string>();
+  return hits
+    .filter((h) => {
+      const key = [h.name.toLowerCase(), h.brand?.toLowerCase(), h.kcal, h.protein, h.fat, h.carbs, h.servingText].join("|");
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => matched(b) - matched(a)); // ties keep USDA's order
+}

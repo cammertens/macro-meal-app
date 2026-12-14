@@ -73,7 +73,7 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
   const [busy, setBusy] = useState(false);
   const [picked, setPicked] = useState<ParsedUsdaFood | null>(null);
   const searchId = useRef(0);
-  const [more, setMore] = useState<{ q: string; branded: boolean; page: number; total: number; hasMore: boolean } | null>(null);
+  const [more, setMore] = useState<{ q: string; branded: boolean; page: number; total: number; hasMore: boolean; partial?: boolean } | null>(null);
 
   async function onBarcode(file: File) {
     const id = ++searchId.current;
@@ -116,7 +116,7 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
       if (!res.ok) setError(body.error ?? "Search failed.");
       else {
         setHits(body.hits);
-        setMore({ q: q.trim(), branded, page: 1, total: body.total, hasMore: body.hasMore });
+        setMore({ q: q.trim(), branded, page: 1, total: body.total, hasMore: body.hasMore, partial: body.partial });
       }
     } catch {
       setError("Couldn't reach the server. Check your connection.");
@@ -186,6 +186,9 @@ function UsdaAdd({ householdId, after }: { householdId: string; after: (id: stri
           : "Basic ingredients (raw chicken, rice, eggs). Best for cooking."}
       </p>
       {error && <p className="mt-3 text-sm text-red-700">{error}</p>}
+      {hits && hits.length > 0 && more?.partial && (
+        <p className="mt-3 text-sm text-amber-800">No product matched every word, so these are only close. Scanning the barcode is the surest way.</p>
+      )}
       {hits && hits.length === 0 && <p className="mt-3 text-sm text-stone-500">Nothing found. Try fewer words.</p>}
       {hits && hits.length > 0 && (
         <ul className="mt-3 divide-y divide-stone-100">
