@@ -1,6 +1,6 @@
 // Server only: USDA text search (paged) and barcode lookup.
 import { barcodeVariants, sameBarcode } from "./barcodeNumber";
-import { parseUsdaSearch, tidyHits, type UsdaSearchHit } from "./usda";
+import { parseUsdaSearch, shorterQueries, tidyHits, type UsdaSearchHit } from "./usda";
 import { usdaGet } from "./usdaServer";
 
 export const PAGE_SIZE = 25;
@@ -14,20 +14,31 @@ export interface SearchPage {
 }
 
 export async function usdaSearchPage(q: string, branded: boolean, page: number): Promise<SearchPage> {
-  const search = (allWords: boolean) =>
+  const search = (query: string, allWords: boolean, size = PAGE_SIZE) =>
     usdaGet(
       "/foods/search",
       {
-        query: q, pageSize: String(PAGE_SIZE), pageNumber: String(page), dataType: branded ? "Branded" : "Foundation,SR Legacy",
+        query, pageSize: String(size), pageNumber: String(page), dataType: branded ? "Branded" : "Foundation,SR Legacy",
         ...(allWords ? { requireAllWords: "true" } : {}),
       },
       86400,
     );
   // USDA matches ANY word by default, so a store name alone floods packaged
   // results ("great value tomato sauce" -> lemonade). Ask for every word first.
-  let json = await search(branded);
+  let json = await search(q, branded);
   const partial = branded && !(json?.totalHits > 0);
-  if (partial) json = await search(false);
+  if (partial) {
+    // Store names usually come first: drop words from the front until the
+    // food itself is found, then put that store's version on top.
+    for (const shorter of shorterQueries(q)) {
+      const wider = await search(shorter, true, 200);
+      if (wider?.totalHits > 0) {
+        const hits = tidyHits(parseUsdaSearch(wider), q).slice(0, PAGE_SIZE);
+        return { hits, total: hits.length, hasMore: false, partial };
+      }
+    }
+    json = await search(q, false);
+  }
   const raw = parseUsdaSearch(json);
   const total = typeof json?.totalHits === "number" ? json.totalHits : raw.length;
   return { hits: branded ? tidyHits(raw, q) : raw, total, hasMore: raw.length > 0 && page * PAGE_SIZE < total, partial };

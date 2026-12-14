@@ -290,3 +290,9 @@ export function tidyHits(hits: UsdaSearchHit[], q: string): UsdaSearchHit[] {
     })
     .sort((a, b) => matched(b) - matched(a)); // ties keep USDA's order
 }
+
+/** "great value tomato sauce" -> "value tomato sauce", "tomato sauce". Never down to one word. */
+export function shorterQueries(q: string): string[] {
+  const words = q.trim().split(/\s+/);
+  return words.slice(1, -1).map((_, i) => words.slice(i + 1).join(" "));
+}

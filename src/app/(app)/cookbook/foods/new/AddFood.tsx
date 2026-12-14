@@ -50,7 +50,8 @@ export default function AddFood({ householdId, returnTo = null }: { householdId:
         <>
           <div className={`${ui.card} space-y-2`}>
             <PhotoButton label="Take a photo of the nutrition label" busy={labelBusy} onPhoto={onLabel} />
-            <p className="text-xs text-stone-500">The photo is sent to Google&apos;s free AI, which may keep it. Photograph the label only.</p>
+            <PhotoButton library label="Use a screenshot or saved photo" busy={labelBusy} onPhoto={onLabel} />
+            <p className="text-xs text-stone-500">The photo is sent to Google&apos;s free AI, which may keep it. Show the label only.</p>
             {labelError && <p className="text-sm text-red-700">{labelError}</p>}
           </div>
           <ManualAdd key={label?.n ?? 0} householdId={householdId} after={after} initial={label?.draft ?? null} />

@@ -40,8 +40,13 @@ export async function readLabelPhoto(file: File): Promise<LabelDraft> {
   return body.draft;
 }
 
-/** A button that opens the iPhone camera (or photo library). */
-export function PhotoButton({ label, busy, onPhoto }: { label: string; busy: boolean; onPhoto: (f: File) => void }) {
+/** A button that opens the iPhone camera, or the photo library. */
+export function PhotoButton({ label, busy, onPhoto, library = false }: {
+  label: string;
+  busy: boolean;
+  onPhoto: (f: File) => void;
+  library?: boolean; // pick a saved picture instead of opening the camera
+}) {
   const [key, setKey] = useState(0); // lets the same photo be picked twice
   return (
     <label className={`${ui.ghost} block cursor-pointer text-center ${busy ? "opacity-50" : ""}`}>
@@ -50,7 +55,7 @@ export function PhotoButton({ label, busy, onPhoto }: { label: string; busy: boo
         key={key}
         type="file"
         accept="image/*"
-        capture="environment"
+        capture={library ? undefined : "environment"}
         className="sr-only"
         disabled={busy}
         onChange={(e) => {
