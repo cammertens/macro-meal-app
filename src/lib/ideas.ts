@@ -31,23 +31,43 @@ export function buildIdeaPrompt(args: { slot: string; request: string; needs: st
   ].filter(Boolean).join("\n");
 }
 
-export function parseIdeaReply(text: string): Idea[] | null {
-  let data: unknown;
+// The model doesn't always stick to the asked-for shape: it may wrap the JSON
+// in chat, return a bare list, or write amounts as "100 g".
+function readJson(text: string): unknown {
+  const starts = [text.indexOf("{"), text.indexOf("[")].filter((i) => i >= 0);
+  const end = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
+  if (!starts.length) return null;
   try {
-    data = JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g, ""));
+    return JSON.parse(text.slice(Math.min(...starts), end + 1));
   } catch {
     return null;
   }
-  const raw = (data as { ideas?: unknown })?.ideas;
+}
+
+type RawIngredient = { name?: unknown; grams?: unknown; ml?: unknown; tbsp?: unknown; amount?: unknown; unit?: unknown };
+
+function readAmount(i: RawIngredient): { amount: number; measure: IdeaIngredient["measure"] } {
+  const num = (v: unknown) => (typeof v === "string" ? parseFloat(v) : Number(v));
+  if (i?.tbsp != null) return { amount: num(i.tbsp), measure: "tbsp" };
+  if (i?.ml != null) return { amount: num(i.ml), measure: "ml" };
+  if (i?.grams != null) return { amount: num(i.grams), measure: "g" };
+  // {"amount": 2, "unit": "tbsp"} or {"amount": "30 ml"}. Other units are dropped, never converted by guess.
+  const unit = String(i?.unit ?? (typeof i?.amount === "string" ? i.amount.replace(/^[\d.\s]+/, "") : "")).trim().toLowerCase();
+  const measure = /^(g|grams?)$/.test(unit) ? "g" : /^(ml|milliliters?)$/.test(unit) ? "ml" : /^(tbsp|tablespoons?)$/.test(unit) ? "tbsp" : null;
+  return measure ? { amount: num(i.amount), measure } : { amount: NaN, measure: "g" };
+}
+
+export function parseIdeaReply(text: string): Idea[] | null {
+  const data = readJson(text);
+  const raw = Array.isArray(data) ? data : (data as { ideas?: unknown } | null)?.ideas;
   if (!Array.isArray(raw)) return null;
   const ideas: Idea[] = [];
   for (const r of raw as { name?: unknown; note?: unknown; ingredients?: unknown }[]) {
     const name = typeof r?.name === "string" ? r.name.trim().slice(0, 100) : "";
     if (!name || !Array.isArray(r.ingredients)) continue;
     const ingredients: IdeaIngredient[] = [];
-    for (const i of r.ingredients as { name?: unknown; grams?: unknown; ml?: unknown; tbsp?: unknown }[]) {
-      const measure = i?.tbsp != null ? "tbsp" : i?.ml != null ? "ml" : "g";
-      const amount = Number(i?.[measure === "g" ? "grams" : measure]);
+    for (const i of r.ingredients as RawIngredient[]) {
+      const { amount, measure } = readAmount(i);
       const what = typeof i?.name === "string" ? i.name.trim().slice(0, 80) : "";
       const fits = measure === "tbsp" ? amount >= 0.25 && amount <= 16 : amount >= 1 && amount <= 600;
       if (what && fits && ingredients.length < 8) ingredients.push({ name: what, amount, measure });

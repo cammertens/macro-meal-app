@@ -26,14 +26,24 @@ export async function POST(req: NextRequest) {
     ]);
     if (foods.error || sauces.error || members.error) return fail("Couldn't load your foods.", 500);
 
-    const reply = await askGemini(buildIdeaPrompt({
+    const prompt = buildIdeaPrompt({
       slot, request, needs,
       have: (foods.data as { name: string }[]).map((f) => f.name),
       sauces: (sauces.data as { title: string }[]).map((s) => s.title),
       names: (members.data as { display_name: string }[]).map((m) => m.display_name),
-    }));
-    const ideas = parseIdeaReply(reply);
-    if (!ideas) return fail("The AI's answer didn't make sense. Try again.", 502);
+    });
+
+    let reply = await askGemini(prompt);
+    let ideas = parseIdeaReply(reply);
+    if (!ideas) {
+      reply = await askGemini(prompt);
+      ideas = parseIdeaReply(reply);
+    }
+    if (!ideas) {
+      // Names are already stripped from what the model was sent.
+      console.error("ideas: unreadable AI reply", reply.slice(0, 1500));
+      return fail("The AI's answer didn't make sense. Try again.", 502);
+    }
     return NextResponse.json({ ideas });
   } catch (e) {
     const status = e instanceof UsdaError ? e.status : 500;

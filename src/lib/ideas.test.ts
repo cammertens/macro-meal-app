@@ -13,3 +13,12 @@ test("people's names are not sent", () => {
   const prompt = buildIdeaPrompt({ slot: "Breakfast", request: "something Sam likes", needs: [], have: ["Sam's bread"], names: ["Sam"] });
   assert.ok(!prompt.includes("Sam"));
 });
+
+test("idea replies in slightly wrong shapes are still read", () => {
+  const reply = 'Here you go:\n[{"name":"Toast","ingredients":[{"name":"egg white raw","grams":"100 g"},{"name":"milk","amount":30,"unit":"ml"},{"name":"bread","amount":2,"unit":"slices"}]}]\nEnjoy!';
+  const ideas = parseIdeaReply(reply);
+  assert.deepEqual(ideas?.[0].ingredients, [
+    { name: "egg white raw", amount: 100, measure: "g" },
+    { name: "milk", amount: 30, measure: "ml" },
+  ]);
+});
